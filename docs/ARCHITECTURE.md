@@ -11,9 +11,10 @@ This document defines the workspace dependency graph, self-hosting and student-s
    - One deployment hosts multiple tenants: the `programs` table (`packages/db/src/schema/identity.ts`) models schools, clubs, and programs; `program_memberships` and program-scoped `invites` keep tenant data separated.
    - Resellers and multi-school organizations therefore run a single instance that serves all of their tenants.
 2. **Offline-Capable PWAs (`apps/arbiter`, `apps/seconds`):**
-   - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`).
-   - May sync directly with the deployment's service APIs over HTTP, authenticated by the shared cross-subdomain KibitzID session cookie. Read-only `GET` pulls (for example, pulling scheduled tournament data) via `@suite/ui`'s `pullReadOnlyFromService` remain the supported path.
-   - **MUST NEVER** import `@suite/auth-core`, `@suite/db`, or any analytics/telemetry library — self-hosted software bundles nothing that phones home.
+   - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`) that follow the same architectural rules as every other workspace app — no special dependency ban applies.
+   - `apps/arbiter` is client-only (no server): it may use `@suite/auth-core`, but **MUST NEVER** import `@suite/db`.
+   - `apps/seconds` is a hybrid web+API app: `apps/seconds/src/server/**` may import `@suite/auth-core` and `@suite/db`; `apps/seconds/src/web/**` may import `@suite/auth-core` but **MUST NEVER** import `@suite/db`.
+   - Neither app bundles analytics/telemetry — self-hosted software phones nothing home. Read-only `GET` pulls (for example, `@suite/ui`'s `pullReadOnlyFromService`) remain the supported path for client-side sync.
 3. **Invite-Only Identity (`apps/id`):**
    - Public open registration does not exist. All accounts are created via single-use or quota-limited invite codes.
    - The `users` schema is pseudonymous (case-insensitive unique handles only; no real names or student emails), keeping student accounts COPPA-safe.
@@ -38,9 +39,8 @@ flowchart TD
         kibitz["apps/kibitz"]
     end
 
-    subgraph OfflinePWAs["Offline-Capable PWAs (Self-Hosted Sync)"]
+    subgraph OfflinePWAs["Client-Only Offline PWA"]
         arbiter["apps/arbiter"]
-        seconds["apps/seconds"]
     end
 
     subgraph ClientFirst["Client-First SPA"]
@@ -52,6 +52,7 @@ flowchart TD
         id["apps/id (server + web)"]
         lecture["apps/lecture (server + web)"]
         hall["apps/hall (server + web)"]
+        seconds["apps/seconds (server + web)"]
     end
 
     subgraph PurePackages["Pure Isomorphic Packages (Zero DOM / Auth / DB)"]
@@ -72,7 +73,7 @@ flowchart TD
 
     kibitz --> ui
     arbiter --> chessCore & boardUi & printKit & ui
-    seconds --> chessCore & boardUi & printKit & ui
+    seconds --> chessCore & boardUi & printKit & ui & authCore & db
     scribe --> chessCore & pgna & boardUi & ui
     scribePub --> authCore
     lecture --> chessCore & pgna & boardUi & ui & authCore & db
@@ -92,7 +93,9 @@ Boundaries are enforced in `eslint.config.mjs` and verified automatically in CI 
 | Workspace / Path                                  | Forbidden Imports / Globals                                                                                                                                                                                  |
 | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/kibitz/**`                                  | `@suite/auth-core`, `@suite/db`, analytics/telemetry packages, sibling apps                                                                                                                                  |
-| `apps/arbiter/**`, `apps/seconds/**`              | `@suite/auth-core`, `@suite/db`, analytics/telemetry packages, sibling apps                                                                                                                                  |
+| `apps/arbiter/**`                                 | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted for the client-only PWA)                                                                                                               |
+| `apps/seconds/**`                                 | Sibling apps                                                                                                                                                                                                |
+| `apps/seconds/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` and `@suite/db` remain available to `apps/seconds/src/server/**`)                                                                                               |
 | `apps/scribe/src/**` (excluding `src/publish/**`) | `@suite/auth-core`, `@suite/db`, sibling apps                                                                                                                                                                |
 | `apps/scribe/src/publish/**`                      | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted here)                                                                                                                                  |
 | `apps/*/src/web/**`                               | `@suite/db`, sibling apps                                                                                                                                                                                    |
@@ -101,7 +104,7 @@ Boundaries are enforced in `eslint.config.mjs` and verified automatically in CI 
 
 ---
 
-## 4. Hybrid App Convention (`id`, `lecture`, `hall`)
+## 4. Hybrid App Convention (`id`, `lecture`, `hall`, `seconds`)
 
 Each hybrid app lives in a single workspace package under `apps/<name>/`:
 
@@ -121,4 +124,4 @@ Each hybrid app lives in a single workspace package under `apps/<name>/`:
 | `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token            |
 | `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)     |
 | `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |           —           | Optional (KibitzID sync)    |
-| `apps/seconds` | `seconds.<domain>`   |    `5176`     |           —           | Optional (KibitzID sync)    |
+| `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments) |

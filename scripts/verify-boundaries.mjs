@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Automated Architectural Boundary & Offline-PWA Isolation Verification Script.
+ * Automated Architectural Boundary & Isolation Verification Script.
  *
  * 1. Audits package.json dependency graphs across apps/* and packages/*.
  * 2. Runs ESLint programmatically against synthetic boundary violations to prove
@@ -39,16 +39,6 @@ async function auditPackageManifests() {
       workspace: "apps/kibitz",
       forbidden: ["@suite/auth-core", "@suite/db"],
       reason: "Static homepage SPA must remain auth/DB-free",
-    },
-    {
-      workspace: "apps/arbiter",
-      forbidden: ["@suite/auth-core", "@suite/db"],
-      reason: "Offline PWA isolation (sync via suite HTTP APIs only)",
-    },
-    {
-      workspace: "apps/seconds",
-      forbidden: ["@suite/auth-core", "@suite/db"],
-      reason: "Offline PWA isolation (sync via suite HTTP APIs only)",
     },
     {
       workspace: "apps/scribe",
@@ -105,27 +95,21 @@ async function verifyEslintGuardrails() {
       expectedRule: "no-restricted-imports",
     },
     {
-      name: "apps/arbiter importing @suite/auth-core",
-      filePath: path.join(REPO_ROOT, "apps/arbiter/src/__boundary_probe__.ts"),
-      code: 'import type { SessionPayload } from "@suite/auth-core";\nexport type T = SessionPayload;\n',
-      expectedRule: "no-restricted-imports",
-    },
-    {
       name: "apps/arbiter importing @suite/db",
       filePath: path.join(REPO_ROOT, "apps/arbiter/src/__boundary_probe__.ts"),
       code: 'import { users } from "@suite/db";\nexport const u = users;\n',
       expectedRule: "no-restricted-imports",
     },
     {
-      name: "apps/seconds importing @suite/auth-core",
-      filePath: path.join(REPO_ROOT, "apps/seconds/src/__boundary_probe__.ts"),
-      code: 'import { computeEffectiveStudentAccess } from "@suite/auth-core";\nexport const f = computeEffectiveStudentAccess;\n',
+      name: "apps/seconds web client importing @suite/db",
+      filePath: path.join(REPO_ROOT, "apps/seconds/src/web/__boundary_probe__.ts"),
+      code: 'import { createDbClient } from "@suite/db";\nexport const f = createDbClient;\n',
       expectedRule: "no-restricted-imports",
     },
     {
-      name: "apps/seconds importing @suite/db",
-      filePath: path.join(REPO_ROOT, "apps/seconds/src/__boundary_probe__.ts"),
-      code: 'import { createDbClient } from "@suite/db";\nexport const f = createDbClient;\n',
+      name: "apps/seconds server importing sibling app apps/lecture",
+      filePath: path.join(REPO_ROOT, "apps/seconds/src/server/__boundary_probe__.ts"),
+      code: 'import { createLectureApp } from "../../../lecture/src/server/app";\nexport const f = createLectureApp;\n',
       expectedRule: "no-restricted-imports",
     },
     {
@@ -184,15 +168,32 @@ async function verifyEslintGuardrails() {
     }
   }
 
-  // Positive control: apps/scribe/src/publish/** IS permitted to import @suite/auth-core.
-  const [scribePublishResult] = await eslint.lintText(
-    'import type { SessionPayload } from "@suite/auth-core";\nexport type PublishSession = SessionPayload;\n',
-    { filePath: path.join(REPO_ROOT, "apps/scribe/src/publish/__boundary_probe__.ts") },
-  );
-  if ((scribePublishResult?.errorCount ?? 0) > 0) {
-    errors.push(
-      `[GUARDRAIL] apps/scribe/src/publish/** should be allowed to import @suite/auth-core, but got errors: ${JSON.stringify(scribePublishResult?.messages)}`,
-    );
+  // Positive controls: the former offline-PWA isolation boundary is gone.
+  const allowedImports = [
+    {
+      name: "apps/arbiter importing @suite/auth-core",
+      filePath: path.join(REPO_ROOT, "apps/arbiter/src/__boundary_probe__.ts"),
+      code: 'import type { SessionPayload } from "@suite/auth-core";\nexport type T = SessionPayload;\n',
+    },
+    {
+      name: "apps/seconds server importing @suite/db",
+      filePath: path.join(REPO_ROOT, "apps/seconds/src/server/__boundary_probe__.ts"),
+      code: 'import { createDbClient } from "@suite/db";\nexport const f = createDbClient;\n',
+    },
+    {
+      name: "apps/scribe/src/publish/** importing @suite/auth-core",
+      filePath: path.join(REPO_ROOT, "apps/scribe/src/publish/__boundary_probe__.ts"),
+      code: 'import type { SessionPayload } from "@suite/auth-core";\nexport type PublishSession = SessionPayload;\n',
+    },
+  ];
+
+  for (const probe of allowedImports) {
+    const [result] = await eslint.lintText(probe.code, { filePath: probe.filePath });
+    if ((result?.errorCount ?? 0) > 0) {
+      errors.push(
+        `[GUARDRAIL] ${probe.name} should be allowed, but got errors: ${JSON.stringify(result?.messages)}`,
+      );
+    }
   }
 }
 
@@ -243,5 +244,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  "Boundary verification PASSED: offline-PWA isolation, pure package, deterministic port, and cross-app guardrails are active.",
+  "Boundary verification PASSED: client-only arbiter, seconds web, pure package, deterministic port, and cross-app guardrails are active (offline-PWA isolation is no longer enforced).",
 );

@@ -16,6 +16,10 @@
     "./pdf": {
       "types": "./dist/pdf.d.ts",
       "import": "./dist/pdf.js"
+    },
+    "./scoresheet": {
+      "types": "./dist/scoresheet.d.ts",
+      "import": "./dist/scoresheet.js"
     }
   },
   "files": [

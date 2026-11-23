@@ -79,12 +79,13 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   {
     id: "seconds",
     name: "Seconds",
-    tagline: "Parent & Classroom Utility Kit",
+    tagline: "Assigned Workbooks & Printable Scoresheets",
     description:
-      "Scoresheet-to-PGN helper, rating calculator, printable puzzle worksheets, and high-contrast classroom projector mode.",
+      "Open coach-assigned PGNA workbooks and print a two-up notation scoresheet PDF.",
     subdomain: "seconds",
     devPort: 5176,
-    status: "coming-soon",
+    apiPort: 4004,
+    status: "available",
     privacyBadge: "Self-Hosted · Offline-Capable",
     envVar: "VITE_SECONDS_URL",
   },
@@ -103,12 +104,13 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   },
 ] as const;
 
-export type SuiteApiServiceId = "id" | "lecture" | "hall";
+export type SuiteApiServiceId = "id" | "lecture" | "hall" | "seconds";
 
 const API_SERVICE_CONFIG: Record<SuiteApiServiceId, { port: number; envVar: string }> = {
   id: { port: 4001, envVar: "VITE_ID_API_URL" },
   lecture: { port: 4002, envVar: "VITE_LECTURE_API_URL" },
   hall: { port: 4003, envVar: "VITE_HALL_API_URL" },
+  seconds: { port: 4004, envVar: "VITE_SECONDS_API_URL" },
 };
 
 const KNOWN_SUBDOMAINS = new Set(["www", ...SUITE_SERVICES.map((service) => service.subdomain)]);

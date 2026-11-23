@@ -26,6 +26,7 @@ const DEV_ALLOWED_PORTS = new Set([
   "4001",
   "4002",
   "4003",
+  "4004",
 ]);
 
 export interface SessionJwtConfig {

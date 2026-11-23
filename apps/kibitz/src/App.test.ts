@@ -12,7 +12,7 @@ describe("@suite/kibitz homepage", () => {
     expect(html).toContain("Self-hosted chess tools");
     expect(html).toContain('id="nav-sign-in"');
     expect(html).toContain("Sign in");
-    expect(html).toContain("3 live · 3 in development");
+    expect(html).toContain("4 live · 2 in development");
 
     for (const service of SUITE_SERVICES) {
       expect(html).toContain(service.name);

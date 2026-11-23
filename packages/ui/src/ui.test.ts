@@ -93,6 +93,7 @@ describe("@suite/ui", () => {
     expect(resolveServiceUrl("lecture")).toBe("http://localhost:5172");
     expect(resolveApiUrl("id")).toBe("http://localhost:4001");
     expect(resolveApiUrl("hall")).toBe("http://localhost:4003");
+    expect(resolveApiUrl("seconds")).toBe("http://localhost:4004");
 
     expect(
       resolveServiceUrl("scribe", {

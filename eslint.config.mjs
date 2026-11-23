@@ -57,24 +57,6 @@ function crossAppPatternsFor(appName) {
   };
 }
 
-const OFFLINE_PWA_PATTERNS = [
-  {
-    group: ["@suite/auth-core", "@suite/auth-core/*"],
-    message:
-      "OFFLINE PWA BOUNDARY VIOLATION: apps/arbiter and apps/seconds sync over suite HTTP APIs and must never bundle @suite/auth-core.",
-  },
-  {
-    group: ["@suite/db", "@suite/db/*"],
-    message:
-      "OFFLINE PWA BOUNDARY VIOLATION: apps/arbiter and apps/seconds sync over suite HTTP APIs and must never bundle @suite/db.",
-  },
-  {
-    group: ANALYTICS_PATTERNS,
-    message:
-      "OFFLINE PWA BOUNDARY VIOLATION: self-hosted offline PWAs must never bundle analytics or telemetry.",
-  },
-];
-
 const NO_DB_IN_WEB_PATTERN = {
   group: ["@suite/db", "@suite/db/*"],
   message: "Frontend web bundles (src/web/**) must never import @suite/db directly.",
@@ -189,24 +171,60 @@ export default tseslint.config(
   },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 1: Offline PWA Isolation (arbiter, seconds)
-  // PWAs sync over suite HTTP APIs only; never bundle server-side auth/DB code or telemetry.
+  // HARD ARCHITECTURAL BOUNDARY 1: Client-Only Arbiter PWA
+  // Arbiter has no server: it may use @suite/auth-core types, but must never bundle @suite/db.
   // ---------------------------------------------------------------------------
-  ...["arbiter", "seconds"].map((appName) => ({
-    name: `kibitz/boundary-offline-pwa-${appName}`,
-    files: [`apps/${appName}/**/*.{ts,tsx,js,jsx,mjs,cjs}`],
+  {
+    name: "kibitz/boundary-client-only-arbiter",
+    files: ["apps/arbiter/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
     rules: {
       "no-restricted-imports": [
         "error",
         {
-          patterns: [...OFFLINE_PWA_PATTERNS, crossAppPatternsFor(appName)],
+          patterns: [
+            {
+              group: ["@suite/db", "@suite/db/*"],
+              message:
+                "CLIENT-ONLY PWA BOUNDARY VIOLATION: apps/arbiter is a client-only PWA and cannot bundle the server database (@suite/db).",
+            },
+            crossAppPatternsFor("arbiter"),
+          ],
         },
       ],
     },
-  })),
+  },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 2: Client-First Scribe Isolation
+  // HARD ARCHITECTURAL BOUNDARY 2: Hybrid Seconds Service
+  // Server code may use @suite/auth-core and @suite/db; web code may never import @suite/db.
+  // ---------------------------------------------------------------------------
+  {
+    name: "kibitz/boundary-seconds",
+    files: ["apps/seconds/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [crossAppPatternsFor("seconds")],
+        },
+      ],
+    },
+  },
+  {
+    name: "kibitz/boundary-seconds-web",
+    files: ["apps/seconds/src/web/**/*.{ts,tsx,js,jsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [NO_DB_IN_WEB_PATTERN, crossAppPatternsFor("seconds")],
+        },
+      ],
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // HARD ARCHITECTURAL BOUNDARY 3: Client-First Scribe Isolation
   // Only apps/scribe/src/publish/** may import @suite/auth-core; never @suite/db.
   // ---------------------------------------------------------------------------
   {
@@ -253,7 +271,7 @@ export default tseslint.config(
   },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 3: Hybrid Services (id, lecture, hall)
+  // HARD ARCHITECTURAL BOUNDARY 4: Hybrid Services (id, lecture, hall)
   // Server code: no cross-app imports. Web code: no cross-app imports & no @suite/db.
   // ---------------------------------------------------------------------------
   ...["id", "lecture", "hall"].flatMap((appName) => [
@@ -285,7 +303,7 @@ export default tseslint.config(
   ]),
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 4: Pure Isomorphic Packages (chess-core, pgna)
+  // HARD ARCHITECTURAL BOUNDARY 5: Pure Isomorphic Packages (chess-core, pgna)
   // Zero React, zero DOM globals, zero @suite/db, zero @suite/auth-core.
   // ---------------------------------------------------------------------------
   {

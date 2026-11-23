@@ -31,4 +31,7 @@ export default defineConfig({
     port: 5176,
     strictPort: true,
   },
+  build: {
+    outDir: "dist-web",
+  },
 });
