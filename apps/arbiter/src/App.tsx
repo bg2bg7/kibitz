@@ -12,7 +12,7 @@ function ArbiterFrame() {
     <AppShell
       appName="Arbiter"
       subdomain="arbiter.kibitz.local"
-      badge="100% Offline PWA · Zero-PII"
+      badge="Offline-Capable PWA · Self-Hosted"
       homeHref={homeUrl}
       headerRight={<ClubSwitcher />}
     >

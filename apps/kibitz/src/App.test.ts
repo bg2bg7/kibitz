@@ -9,7 +9,7 @@ describe("@suite/kibitz homepage", () => {
     const html = renderToStaticMarkup(createElement(App));
 
     expect(html).toContain("Kibitz");
-    expect(html).toContain("Privacy-first chess tools");
+    expect(html).toContain("Self-hosted chess tools");
     expect(html).toContain('id="nav-sign-in"');
     expect(html).toContain("Sign in");
     expect(html).toContain("3 live · 3 in development");

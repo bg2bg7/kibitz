@@ -57,21 +57,21 @@ function crossAppPatternsFor(appName) {
   };
 }
 
-const ZERO_PII_PATTERNS = [
+const OFFLINE_PWA_PATTERNS = [
   {
     group: ["@suite/auth-core", "@suite/auth-core/*"],
     message:
-      "ZERO-PII FIREWALL VIOLATION: apps/arbiter and apps/seconds MUST NEVER import @suite/auth-core.",
+      "OFFLINE PWA BOUNDARY VIOLATION: apps/arbiter and apps/seconds sync over suite HTTP APIs and must never bundle @suite/auth-core.",
   },
   {
     group: ["@suite/db", "@suite/db/*"],
     message:
-      "ZERO-PII FIREWALL VIOLATION: apps/arbiter and apps/seconds MUST NEVER import @suite/db.",
+      "OFFLINE PWA BOUNDARY VIOLATION: apps/arbiter and apps/seconds sync over suite HTTP APIs and must never bundle @suite/db.",
   },
   {
     group: ANALYTICS_PATTERNS,
     message:
-      "ZERO-PII FIREWALL VIOLATION: apps/arbiter and apps/seconds MUST NEVER bundle analytics or telemetry.",
+      "OFFLINE PWA BOUNDARY VIOLATION: self-hosted offline PWAs must never bundle analytics or telemetry.",
   },
 ];
 
@@ -189,17 +189,17 @@ export default tseslint.config(
   },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 1: Zero-PII Offline Firewall (arbiter, seconds)
-  // Composes Zero-PII + cross-app import bans cleanly in one rule block per app.
+  // HARD ARCHITECTURAL BOUNDARY 1: Offline PWA Isolation (arbiter, seconds)
+  // PWAs sync over suite HTTP APIs only; never bundle server-side auth/DB code or telemetry.
   // ---------------------------------------------------------------------------
   ...["arbiter", "seconds"].map((appName) => ({
-    name: `kibitz/boundary-zero-pii-${appName}`,
+    name: `kibitz/boundary-offline-pwa-${appName}`,
     files: [`apps/${appName}/**/*.{ts,tsx,js,jsx,mjs,cjs}`],
     rules: {
       "no-restricted-imports": [
         "error",
         {
-          patterns: [...ZERO_PII_PATTERNS, crossAppPatternsFor(appName)],
+          patterns: [...OFFLINE_PWA_PATTERNS, crossAppPatternsFor(appName)],
         },
       ],
     },

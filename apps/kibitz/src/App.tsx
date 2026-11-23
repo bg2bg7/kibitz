@@ -6,8 +6,8 @@ const VITE_ENV = (import.meta as ImportMeta & { env?: Record<string, string | un
 const SUITE_PILLARS = [
   {
     code: "01",
-    title: "Zero-Upload Offline Tools",
-    body: "Arbiter and Seconds run offline as PWAs and may pull tournament data via Kibitz ID, while never uploading rosters or scoresheets.",
+    title: "Self-Hosted & Offline-Capable",
+    body: "Run the entire suite on your own infrastructure. Arbiter and Seconds work offline and sync directly with your deployment — and one instance can host many programs or schools.",
   },
   {
     code: "02",
@@ -158,12 +158,12 @@ export function App() {
                 Open-Source Chess Education &amp; Club Suite
               </p>
               <h1 className="mt-4 text-4xl font-bold tracking-[-0.03em] text-slate-950 sm:text-5xl sm:leading-[1.08]">
-                Privacy-first chess tools for coaches, clubs, and students.
+                Self-hosted chess tools for coaches, clubs, and students.
               </h1>
               <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
                 Kibitz brings together narrated PGNA v1.0 chess workbooks, distraction-free club
-                tournaments, and offline classroom utilities — designed from the ground up to keep
-                student data private.
+                tournaments, and offline classroom utilities — self-hosted on your own
+                infrastructure, with student accounts locked down for COPPA safety.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -224,7 +224,7 @@ export function App() {
                 Suite Services
               </h2>
               <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-                Each service runs on its own subdomain with strict privacy boundaries. Scribe,
+                Each service runs on its own subdomain with strict self-hosting boundaries. Scribe,
                 Lecture, and Kibitz ID are ready today; the remaining services are in active
                 development.
               </p>
@@ -250,7 +250,7 @@ export function App() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-slate-500">
           <KibitzLogo size="sm" />
           <p>
-            Built around PGNA v1.0 · Zero-upload offline tools · Licensed under{" "}
+            Built around PGNA v1.0 · Self-hosted offline tools · Licensed under{" "}
             <span className="font-medium text-slate-700">AGPL-3.0-only</span>
           </p>
         </div>

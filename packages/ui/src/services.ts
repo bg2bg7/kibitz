@@ -23,7 +23,7 @@ export const KIBITZ_HOME_ENV_VAR = "VITE_KIBITZ_HOME_URL";
 
 /**
  * Canonical catalog of services in the Kibitz Chess Suite.
- * Zero network or auth dependencies — safe for Zero-PII offline PWAs.
+ * Zero network or auth dependencies — usable by offline-capable PWAs.
  */
 export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   {
@@ -73,7 +73,7 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
     subdomain: "arbiter",
     devPort: 5175,
     status: "coming-soon",
-    privacyBadge: "100% Offline · Zero-PII",
+    privacyBadge: "Self-Hosted · Offline-Capable",
     envVar: "VITE_ARBITER_URL",
   },
   {
@@ -85,7 +85,7 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
     subdomain: "seconds",
     devPort: 5176,
     status: "coming-soon",
-    privacyBadge: "100% Offline · Zero-PII",
+    privacyBadge: "Self-Hosted · Offline-Capable",
     envVar: "VITE_SECONDS_URL",
   },
   {
@@ -93,7 +93,7 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
     name: "Kibitz ID",
     tagline: "Invite-Only Identity & Linking",
     description:
-      "Pseudonymous cross-subdomain accounts, invite redemption, and double-blind coach-student linking with zero PII.",
+      "Pseudonymous cross-subdomain accounts, invite redemption, and double-blind coach-student linking — COPPA-safe by design.",
     subdomain: "id",
     devPort: 5171,
     apiPort: 4001,

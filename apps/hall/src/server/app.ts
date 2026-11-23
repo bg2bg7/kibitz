@@ -118,7 +118,7 @@ export function createHallApp(options: CreateHallAppOptions = {}) {
 
   /**
    * Read-only tournament feed pullable via shared KibitzID session cookie (including by
-   * offline-first PWAs such as Arbiter, which pull tournament metadata without uploading PII).
+   * offline-capable PWAs such as Arbiter).
    */
   app.get("/api/tournaments", async (c) => {
     const token = extractSessionToken({

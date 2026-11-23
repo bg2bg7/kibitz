@@ -9,14 +9,14 @@ export function App() {
     <AppShell
       appName="Seconds"
       subdomain="seconds.kibitz.local"
-      badge="100% Offline PWA · Zero-PII"
+      badge="Offline-Capable PWA · Self-Hosted"
       homeHref={homeUrl}
     >
       <section className="rounded-xl border border-slate-200 bg-white p-8 shadow-2xs">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Hello, World!</h1>
         <p className="mt-2 text-sm text-slate-600">
-          Kibitz Seconds (100% offline Zero-PII parent &amp; classroom utility kit) is currently
-          under construction.
+          Kibitz Seconds (offline-capable, self-hosted parent &amp; classroom utility kit) is
+          currently under construction.
         </p>
         <div className="mt-6">
           <a

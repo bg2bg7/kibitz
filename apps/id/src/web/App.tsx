@@ -323,8 +323,8 @@ export function App() {
                 </div>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
                   Your HttpOnly session cookie is active across Kibitz, Scribe, Lecture, and Hall.
-                  Offline PWAs (Arbiter &amp; Seconds) can pull read-only data using this session
-                  without ever uploading rosters or student data.
+                  Arbiter &amp; Seconds sync directly with your self-hosted services using this
+                  session.
                 </p>
               </div>
 
@@ -707,14 +707,14 @@ export function App() {
               </li>
               <li>
                 <strong className="font-semibold text-slate-900">
-                  Read-only pull for offline PWAs:
+                  Direct sync for offline-capable PWAs:
                 </strong>{" "}
-                Arbiter and Seconds can pull scheduled tournament data using your Kibitz ID session
-                without ever uploading club rosters or student names.
+                Arbiter and Seconds sync with your self-hosted suite (for example, scheduled
+                tournament data) using your Kibitz ID session.
               </li>
               <li>
                 <strong className="font-semibold text-slate-900">
-                  Zero-PII &amp; invite-only:
+                  Pseudonymous &amp; invite-only:
                 </strong>{" "}
                 No open registration, no student emails, and no real names — pseudonymous handles
                 only.

@@ -254,8 +254,8 @@ export function KibitzAuthMenu({
                         color: "#64748b",
                       }}
                     >
-                      One session across Kibitz, Scribe, Lecture, and Hall — plus read-only pulls in
-                      offline PWAs (Arbiter &amp; Seconds).
+                      One session across Kibitz, Scribe, Lecture, and Hall — plus direct sync in
+                      offline-capable PWAs (Arbiter &amp; Seconds).
                     </p>
                   </div>
                   <button
@@ -405,7 +405,7 @@ export function KibitzAuthMenu({
                     color: "#64748b",
                   }}
                 >
-                  <span>Invite-only · Zero PII</span>
+                  <span>Invite-only · Pseudonymous</span>
                   <a
                     href={registerUrl}
                     style={{ fontWeight: 600, color: "#0f172a", textDecoration: "none" }}

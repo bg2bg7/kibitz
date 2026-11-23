@@ -1,6 +1,6 @@
 # Kibitz Chess Suite
 
-Privacy-first, open-source chess education, coaching, and club-management monorepo built around the **PGNA v1.0** (`.pgna`) narrated-workbook format.
+Self-hosted, open-source chess education, coaching, and club-management monorepo built around the **PGNA v1.0** (`.pgna`) narrated-workbook format. One deployment can host multiple programs (schools/clubs) — for resellers and multi-school organizations.
 
 Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)**. See [`LICENSE`](./LICENSE).
 
@@ -53,7 +53,7 @@ pnpm --filter @suite/kibitz dev
 Run the full verification suite from the repository root:
 
 ```bash
-pnpm verify:boundaries   # Audits package.json graphs + proves ESLint rejects Zero-PII/layer violations
+pnpm verify:boundaries   # Audits package.json graphs + proves ESLint rejects offline-PWA/layer violations
 pnpm typecheck           # Strict TypeScript checks across all packages & apps
 pnpm lint                # ESLint v9 flat config + boundary rules
 pnpm test                # Vitest unit & integration tests
@@ -89,8 +89,8 @@ Keeping the exported entrypoints aligned with `packages/pgna/package.json`:
 - `apps/lecture` — Moderated `.pgna` lecture library, public primers, assignments (`:4002` / `:5172`)
 - `apps/hall` — Private scheduled club tournament WS server + minimal client (`:4003` / `:5173`)
 - `apps/scribe` — Client-first PGNA v1.0 authoring studio (`:5174`)
-- `apps/arbiter` — 100% offline Zero-PII club & tournament manager PWA (`:5175`)
-- `apps/seconds` — 100% offline Zero-PII parent & classroom utility kit PWA (`:5176`)
+- `apps/arbiter` — Offline-capable, self-hosted club & tournament manager PWA (`:5175`)
+- `apps/seconds` — Offline-capable, self-hosted parent & classroom utility kit PWA (`:5176`)
 - `packages/*` — `@suite/tsconfig`, `@suite/chess-core`, `@suite/pgna`, `@suite/board-ui`, `@suite/print-kit`, `@suite/auth-core`, `@suite/db`, `@suite/ui`
 
-See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full dependency graph, privacy boundaries, and hybrid app conventions.
+See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full dependency graph, self-hosting boundaries, and hybrid app conventions.

@@ -129,8 +129,8 @@ export function AuthMenu() {
                       Sign in with Kibitz ID
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      One session across Kibitz, Scribe, Lecture, and Hall — plus read-only pulls in
-                      offline PWAs (Arbiter &amp; Seconds).
+                      One session across Kibitz, Scribe, Lecture, and Hall — plus direct sync in
+                      offline-capable PWAs (Arbiter &amp; Seconds).
                     </p>
                   </div>
                   <button
@@ -201,7 +201,7 @@ export function AuthMenu() {
                 </form>
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-4 text-xs text-slate-500">
-                  <span>Invite-only · Zero PII</span>
+                  <span>Invite-only · Pseudonymous</span>
                   <a href={registerUrl} className="font-semibold text-slate-900 hover:underline">
                     Have an invite code? Register →
                   </a>

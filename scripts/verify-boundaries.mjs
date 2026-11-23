@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Automated Architectural Boundary & Zero-PII Firewall Verification Script.
+ * Automated Architectural Boundary & Offline-PWA Isolation Verification Script.
  *
  * 1. Audits package.json dependency graphs across apps/* and packages/*.
  * 2. Runs ESLint programmatically against synthetic boundary violations to prove
@@ -43,12 +43,12 @@ async function auditPackageManifests() {
     {
       workspace: "apps/arbiter",
       forbidden: ["@suite/auth-core", "@suite/db"],
-      reason: "Zero-PII Offline Firewall",
+      reason: "Offline PWA isolation (sync via suite HTTP APIs only)",
     },
     {
       workspace: "apps/seconds",
       forbidden: ["@suite/auth-core", "@suite/db"],
-      reason: "Zero-PII Offline Firewall",
+      reason: "Offline PWA isolation (sync via suite HTTP APIs only)",
     },
     {
       workspace: "apps/scribe",
@@ -243,5 +243,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  "Boundary verification PASSED: Zero-PII firewall, pure package, deterministic port, and cross-app guardrails are active.",
+  "Boundary verification PASSED: offline-PWA isolation, pure package, deterministic port, and cross-app guardrails are active.",
 );

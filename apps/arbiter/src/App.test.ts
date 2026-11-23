@@ -7,7 +7,7 @@ describe("@suite/arbiter shell", () => {
   it("renders the offline shell with its initial loading state", () => {
     const html = renderToStaticMarkup(createElement(App));
     expect(html).toContain("Arbiter");
-    expect(html).toContain("100% Offline PWA");
+    expect(html).toContain("Offline-Capable PWA");
     expect(html).toContain('href="http://localhost:5170"');
     expect(html).toContain("Loading local club data");
   });

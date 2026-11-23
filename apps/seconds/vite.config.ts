@@ -13,7 +13,7 @@ export default defineConfig({
       manifest: {
         name: "Kibitz Seconds — Offline Parent & Classroom Kit",
         short_name: "Seconds",
-        description: "100% offline-first chess parent & classroom utility kit (Zero-PII).",
+        description: "Offline-capable, self-hosted chess parent & classroom utility kit.",
         theme_color: "#0f172a",
         background_color: "#f8fafc",
         display: "standalone",

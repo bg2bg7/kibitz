@@ -150,8 +150,8 @@ export async function logoutKibitzSession(options: SessionClientOptions = {}): P
 
 /**
  * Strictly read-only (`GET` only, zero body) pull helper using the shared KibitzID session cookie.
- * Built for offline-first PWAs (`arbiter`, `seconds`) so they can pull read-only data such as
- * scheduled tournaments while upholding the Zero-Upload Firewall.
+ * Built for offline-capable PWAs (`arbiter`, `seconds`) to read data such as scheduled tournaments
+ * from the operator's self-hosted services.
  */
 export async function pullReadOnlyFromService<T>(
   serviceId: SuiteApiServiceId,

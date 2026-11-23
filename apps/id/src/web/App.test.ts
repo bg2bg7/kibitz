@@ -9,7 +9,7 @@ describe("@suite/id web", () => {
     expect(html).toContain("Sign in to Kibitz ID");
     expect(html).toContain("Redeem Invite");
     expect(html).toContain("Invite-Only Identity");
-    expect(html).toContain("Read-only pull for offline PWAs");
+    expect(html).toContain("Direct sync for offline-capable PWAs");
     expect(html).toContain('href="http://localhost:5170"');
   });
 });

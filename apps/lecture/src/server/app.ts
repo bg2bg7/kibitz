@@ -470,7 +470,7 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
 
   /**
    * Returns an account's Lecture page organized by tags (no login required for public accounts).
-   * Enforces Zero-PII student safety: student accounts never expose public profiles (404 to others).
+   * Enforces student safety (COPPA): student accounts never expose public profiles (404 to others).
    */
   app.get("/api/accounts/:handle/studies", async (c) => {
     const rawHandle = c.req.param("handle").trim().replace(/^@+/, "");

@@ -1,27 +1,31 @@
-# Kibitz Chess Suite — Architecture & Privacy Boundaries
+# Kibitz Chess Suite — Architecture & Self-Hosting Boundaries
 
-This document defines the workspace dependency graph, privacy invariants, ESLint guardrails, and conventions governing the Kibitz Chess Suite monorepo (`AGPL-3.0-only`).
+This document defines the workspace dependency graph, self-hosting and student-safety invariants, ESLint guardrails, and conventions governing the Kibitz Chess Suite monorepo (`AGPL-3.0-only`).
 
 ---
 
-## 1. Non-Negotiable Privacy & Security Invariants
+## 1. Non-Negotiable Self-Hosting & Student-Safety Invariants
 
-1. **Zero-Upload Offline Firewall (`apps/arbiter`, `apps/seconds`):**
+1. **Self-Hosting & Multi-Tenancy:**
+   - The entire suite runs on operator infrastructure — PostgreSQL 16 and RustFS, provisioned via the repository's docker compose stack.
+   - One deployment hosts multiple tenants: the `programs` table (`packages/db/src/schema/identity.ts`) models schools, clubs, and programs; `program_memberships` and program-scoped `invites` keep tenant data separated.
+   - Resellers and multi-school organizations therefore run a single instance that serves all of their tenants.
+2. **Offline-Capable PWAs (`apps/arbiter`, `apps/seconds`):**
    - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`).
-   - **MUST NEVER** import `@suite/auth-core`, `@suite/db`, or any analytics/telemetry library.
-   - **MUST NEVER** upload or transmit club rosters, student names, or scoresheets to any server.
-   - May perform optional **read-only `GET` pulls** (for example, pulling scheduled tournament data) using the browser's shared cross-subdomain KibitzID session cookie via `@suite/ui`'s `pullReadOnlyFromService`.
-2. **Invite-Only Identity (`apps/id`):**
+   - May sync directly with the deployment's service APIs over HTTP, authenticated by the shared cross-subdomain KibitzID session cookie. Read-only `GET` pulls (for example, pulling scheduled tournament data) via `@suite/ui`'s `pullReadOnlyFromService` remain the supported path.
+   - **MUST NEVER** import `@suite/auth-core`, `@suite/db`, or any analytics/telemetry library — self-hosted software bundles nothing that phones home.
+3. **Invite-Only Identity (`apps/id`):**
    - Public open registration does not exist. All accounts are created via single-use or quota-limited invite codes.
-   - The `users` schema avoids PII (pseudonymous case-insensitive unique handles only; no real names or student emails).
-3. **Double-Blind Coach-Student Linking (`apps/id`, `@suite/auth-core`):**
+   - The `users` schema is pseudonymous (case-insensitive unique handles only; no real names or student emails), keeping student accounts COPPA-safe.
+4. **Double-Blind Coach-Student Linking (`apps/id`, `@suite/auth-core`):**
    - Students may link to multiple coaches simultaneously.
    - `POST /links/intent` accepts a handle and **always** returns an identical HTTP `202` generic body regardless of whether the target handle exists or whether a mutual link activated. Zero notifications are emitted.
    - Effective student library access is the union of all active (non-revoked) coach links, school/program memberships, and public moderated studies.
-4. **Student Interaction Restrictions (`apps/lecture`, `apps/hall`, `@suite/ui`):**
+5. **Student Interaction Restrictions (`apps/lecture`, `apps/hall`, `@suite/ui`):**
    - Student accounts have no free-text chat, no DMs, and no public profiles.
    - Student feedback is restricted to `<EmojiReactionBar />` (backed by the fixed `student_emoji` PostgreSQL enum).
-5. **No General Play on `apps/hall`:**
+   - Student accounts remain locked down in every configuration (self-hosted or hosted-for-others) to stay outside COPPA scope.
+6. **No General Play on `apps/hall`:**
    - Exclusively for scheduled club tournaments paired via `arbiter` or club organizers. No open lobby, no random matchmaking, no chat.
 
 ---
@@ -34,7 +38,7 @@ flowchart TD
         kibitz["apps/kibitz"]
     end
 
-    subgraph OfflinePWAs["100% Offline PWAs (Zero-PII Firewall)"]
+    subgraph OfflinePWAs["Offline-Capable PWAs (Self-Hosted Sync)"]
         arbiter["apps/arbiter"]
         seconds["apps/seconds"]
     end
@@ -116,5 +120,5 @@ Each hybrid app lives in a single workspace package under `apps/<name>/`:
 | `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)   |
 | `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token            |
 | `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)     |
-| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |           —           | Optional read-only pull     |
-| `apps/seconds` | `seconds.<domain>`   |    `5176`     |           —           | Optional read-only pull     |
+| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |           —           | Optional (KibitzID sync)    |
+| `apps/seconds` | `seconds.<domain>`   |    `5176`     |           —           | Optional (KibitzID sync)    |

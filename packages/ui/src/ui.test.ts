@@ -29,14 +29,14 @@ describe("@suite/ui", () => {
       createElement(AppShell, {
         appName: "Arbiter",
         subdomain: "arbiter.kibitz.local",
-        badge: "100% Offline PWA",
+        badge: "Offline-Capable PWA",
         homeHref: "http://localhost:5170",
         headerRight: createElement("span", null, "CustomAction"),
         children: createElement("div", null, "Body"),
       }),
     );
     expect(html).toContain("Arbiter");
-    expect(html).toContain("100% Offline PWA");
+    expect(html).toContain("Offline-Capable PWA");
     expect(html).toContain("CustomAction");
     expect(html).toContain('href="http://localhost:5170"');
     expect(html).toContain("Kibitz");

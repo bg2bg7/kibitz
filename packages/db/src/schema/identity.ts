@@ -14,7 +14,7 @@ export const userRoleEnum = pgEnum("user_role", ["admin", "moderator", "coach", 
 export const programRoleEnum = pgEnum("program_role", ["director", "coach", "student"]);
 
 /**
- * Pseudonymous user identities. Deliberately avoids PII (no real names, no student emails).
+ * Pseudonymous user identities. COPPA-safe: no real names, no student emails.
  * Handles are unique case-insensitively via functional unique index on lower(handle).
  */
 export const users = pgTable(

@@ -13,7 +13,7 @@ export default defineConfig({
       manifest: {
         name: "Kibitz Arbiter — Offline Club & Tournament Manager",
         short_name: "Arbiter",
-        description: "100% offline-first chess club and tournament manager (Zero-PII).",
+        description: "Offline-capable, self-hosted chess club and tournament manager.",
         theme_color: "#0f172a",
         background_color: "#f8fafc",
         display: "standalone",

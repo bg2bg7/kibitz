@@ -16,7 +16,7 @@ import {
 } from "./schema/index.js";
 
 describe("@suite/db schema blueprint", () => {
-  it("defines all required tables with Zero-PII user design", () => {
+  it("defines all required tables with pseudonymous COPPA-safe user design", () => {
     expect(getTableName(users)).toBe("users");
     expect(getTableName(invites)).toBe("invites");
     expect(getTableName(programs)).toBe("programs");
