@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Club } from "../../shared/arbiter.js";
 import { ArbiterContext, type ArbiterContextValue } from "../state/arbiterContext.js";
 import { ClubPanel } from "./ClubPanel.js";
@@ -55,6 +55,7 @@ function makeContext(overrides: Partial<ArbiterContextValue> = {}): ArbiterConte
     createPlayer: vi.fn(async () => undefined),
     updatePlayer: vi.fn(async () => undefined),
     deletePlayer: vi.fn(async () => undefined),
+    applyPlayerRatings: vi.fn(),
     ...overrides,
   };
 }
@@ -67,14 +68,33 @@ function renderPanel(club: Club, context: ArbiterContextValue) {
   );
 }
 
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/rating-games")
+        ? { games: [] }
+        : url.endsWith("/hall-tournaments")
+          ? { tournaments: [] }
+          : null;
+      if (body === null) throw new Error(`Unexpected request: ${url}`);
+      return { ok: true, status: 200, json: async () => body } as unknown as Response;
+    }),
+  );
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("ClubPanel", () => {
-  it("hides all write controls from an assistant", () => {
+  it("hides all write controls from an assistant", async () => {
     const assistantClub: Club = { ...baseClub, access: "assistant" };
     renderPanel(assistantClub, makeContext());
+
+    await screen.findByText("No rated games yet.");
 
     expect(screen.queryByRole("button", { name: "Add player" })).not.toBeInTheDocument();
     expect(screen.queryByText("Club settings")).not.toBeInTheDocument();

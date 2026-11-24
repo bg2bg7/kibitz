@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { KibitzSessionUser } from "@suite/ui";
 import type { Club, ClubCreateInput, ClubUpdateInput, PlayerDraft } from "../../shared/arbiter.js";
+import type { RatedPlayer } from "../../shared/ratings.js";
 
 export type ArbiterStatus = "loading" | "ready" | "error";
 export type ArbiterSource = "live" | "cache";
@@ -25,6 +26,7 @@ export interface ArbiterContextValue {
   createPlayer: (clubId: string, draft: PlayerDraft) => Promise<void>;
   updatePlayer: (clubId: string, playerId: string, draft: PlayerDraft) => Promise<void>;
   deletePlayer: (clubId: string, playerId: string) => Promise<void>;
+  applyPlayerRatings: (clubId: string, players: readonly RatedPlayer[]) => void;
 }
 
 export const ArbiterContext = createContext<ArbiterContextValue | null>(null);

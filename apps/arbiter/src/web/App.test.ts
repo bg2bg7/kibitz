@@ -50,6 +50,9 @@ describe("@suite/arbiter shell", () => {
     expect(html).toContain("Admin");
     expect(html).toContain("Add player");
     expect(html).toContain("Club settings");
+    expect(html).toContain("Ratings &amp; game records");
+    expect(html).toContain("Loading rating records…");
+    expect(html).toContain("Free-play batch entry");
   });
 
   it("renders an assistant roster read-only", () => {

@@ -18,6 +18,38 @@ async function insertUser(
   return id;
 }
 
+async function insertTournament(
+  handle: TestDatabaseHandle,
+  organizerUserId: string,
+  title: string,
+  status: "scheduled" | "active" | "finished",
+): Promise<string> {
+  const id = randomUUID();
+  await handle.pool.query(
+    `insert into tournaments (id, organizer_user_id, title, time_control, status)
+     values ($1, $2, $3, $4::jsonb, $5)`,
+    [id, organizerUserId, title, JSON.stringify({ initialMs: 300000, incrementMs: 0 }), status],
+  );
+  return id;
+}
+
+async function insertTournamentGame(
+  handle: TestDatabaseHandle,
+  tournamentId: string,
+  round: number,
+  whiteUserId: string | null,
+  blackUserId: string | null,
+  result: string,
+): Promise<string> {
+  const id = randomUUID();
+  await handle.pool.query(
+    `insert into tournament_games (id, tournament_id, round, white_user_id, black_user_id, result, started_at)
+     values ($1, $2, $3, $4, $5, $6, now())`,
+    [id, tournamentId, round, whiteUserId, blackUserId, result],
+  );
+  return id;
+}
+
 describe.skipIf(!adminUrl)("@suite/arbiter postgres repository", () => {
   let handle: TestDatabaseHandle;
   let repository: PostgresArbiterRepository;
@@ -110,5 +142,170 @@ describe.skipIf(!adminUrl)("@suite/arbiter postgres repository", () => {
     const userId = await insertUser(handle, `coach_${randomUUID().slice(0, 8)}`, "coach");
     const record = await repository.findUserById(userId);
     expect(record).toMatchObject({ id: userId, role: "coach", tokenVersion: 0 });
+  });
+
+  it("persists a free-play batch and the new ratings together", async () => {
+    const adminId = await insertUser(handle, `admin_${randomUUID().slice(0, 8)}`, "admin");
+    const coachId = await insertUser(handle, `coach_${randomUUID().slice(0, 8)}`, "coach");
+    const club = await repository.createClub({
+      name: "Rating Club",
+      coachUserId: coachId,
+      createdByUserId: adminId,
+    });
+    const ada = await repository.createPlayer({
+      clubId: club.id,
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+      group: "KNIGHTS",
+    });
+    const bob = await repository.createPlayer({
+      clubId: club.id,
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: null,
+      group: "PAWNS",
+    });
+
+    const rated = await repository.rateGames({
+      clubId: club.id,
+      source: "free_play",
+      initialRating: 1200,
+      kFactor: 20,
+      games: [{ whitePlayerId: ada.id, blackPlayerId: bob.id, result: "1-0" }],
+    });
+    expect(rated.ok).toBe(true);
+    if (!rated.ok) return;
+    expect(rated.players).toEqual([
+      { playerId: ada.id, ratingBefore: 1500, ratingAfter: 1503 },
+      { playerId: bob.id, ratingBefore: null, ratingAfter: 1197 },
+    ]);
+
+    const reloaded = await repository.getClub(club.id);
+    expect(reloaded?.players.find((player) => player.id === ada.id)?.rating).toBe(1503);
+    expect(reloaded?.players.find((player) => player.id === bob.id)?.rating).toBe(1197);
+
+    const stored = await repository.listRatingGames(club.id);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      id: rated.games[0]?.id,
+      clubId: club.id,
+      source: "free_play",
+      sourceRef: null,
+      sequence: 1,
+      whiteName: "Ada Lovelace",
+      blackName: "Bob Brass",
+      whiteRatingAfter: 1503,
+      blackRatingAfter: 1197,
+      result: "1-0",
+    });
+    expect(typeof stored[0]?.createdAt).toBe("string");
+
+    const outsider = await repository.rateGames({
+      clubId: club.id,
+      source: "free_play",
+      initialRating: 1200,
+      kFactor: 20,
+      games: [{ whitePlayerId: ada.id, blackPlayerId: randomUUID(), result: "1-0" }],
+    });
+    expect(outsider).toEqual({
+      ok: false,
+      error: "unknown_players",
+      playerIds: expect.any(Array),
+    });
+  });
+
+  it("skips Hall source refs that were already rated", async () => {
+    const adminId = await insertUser(handle, `admin_${randomUUID().slice(0, 8)}`, "admin");
+    const coachId = await insertUser(handle, `coach_${randomUUID().slice(0, 8)}`, "coach");
+    const club = await repository.createClub({
+      name: "Hall Rating Club",
+      coachUserId: coachId,
+      createdByUserId: adminId,
+    });
+    const ada = await repository.createPlayer({
+      clubId: club.id,
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+      group: "KNIGHTS",
+    });
+    const bob = await repository.createPlayer({
+      clubId: club.id,
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+      group: "PAWNS",
+    });
+    const games = [
+      {
+        whitePlayerId: ada.id,
+        blackPlayerId: bob.id,
+        result: "1-0" as const,
+        sourceRef: randomUUID(),
+      },
+    ];
+
+    const first = await repository.rateGames({
+      clubId: club.id,
+      source: "hall",
+      initialRating: 1200,
+      kFactor: 20,
+      games,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.skipped).toBe(0);
+
+    const second = await repository.rateGames({
+      clubId: club.id,
+      source: "hall",
+      initialRating: 1200,
+      kFactor: 20,
+      games,
+    });
+    expect(second).toEqual({ ok: true, games: [], players: [], skipped: 1 });
+    expect(await repository.listRatingGames(club.id)).toHaveLength(1);
+  });
+
+  it("reads Hall tournaments and scopes them to tournaments the roster played", async () => {
+    const adminId = await insertUser(handle, `admin_${randomUUID().slice(0, 8)}`, "admin");
+    const coachId = await insertUser(handle, `coach_${randomUUID().slice(0, 8)}`, "coach");
+    const suffix = randomUUID().slice(0, 8);
+    const club = await repository.createClub({
+      name: "Hall Reader Club",
+      coachUserId: coachId,
+      createdByUserId: adminId,
+    });
+    const adaUser = await insertUser(handle, `ada_${suffix}`, "student");
+    const outsiderUser = await insertUser(handle, `outsider_${suffix}`, "student");
+    await repository.createPlayer({
+      clubId: club.id,
+      fullName: "Ada Lovelace",
+      kibitzId: ` ADA_${suffix} `,
+      rating: 1500,
+      group: "KNIGHTS",
+    });
+
+    const played = await insertTournament(handle, adminId, `Played ${suffix}`, "finished");
+    await insertTournamentGame(handle, played, 1, adaUser, outsiderUser, "1-0");
+    const unrelated = await insertTournament(handle, adminId, `Unrelated ${suffix}`, "finished");
+    await insertTournamentGame(handle, unrelated, 1, outsiderUser, outsiderUser, "0-1");
+    const scheduled = await insertTournament(handle, adminId, `Scheduled ${suffix}`, "scheduled");
+    await insertTournamentGame(handle, scheduled, 1, adaUser, outsiderUser, "1-0");
+
+    const tournament = await repository.getHallTournament(played);
+    expect(tournament).toMatchObject({ id: played, title: `Played ${suffix}`, status: "finished" });
+    expect(tournament?.games).toHaveLength(1);
+    expect(tournament?.games[0]).toMatchObject({
+      round: 1,
+      whiteHandle: `ada_${suffix}`,
+      blackHandle: `outsider_${suffix}`,
+      result: "1-0",
+    });
+    expect(await repository.getHallTournament(randomUUID())).toBeNull();
+
+    const scoped = await repository.listHallTournamentsForClub(club.id);
+    expect(scoped.map((entry) => entry.id)).toEqual([played]);
   });
 });

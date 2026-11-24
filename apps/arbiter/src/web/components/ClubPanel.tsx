@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Club, ClubAccess, Player, PlayerDraft } from "../../shared/arbiter.js";
 import { useArbiter } from "../state/arbiterContext.js";
 import { PlayerForm } from "./PlayerForm.js";
+import { RatingPanel } from "./RatingPanel.js";
 import { RosterView } from "./RosterView.js";
 
 const ACCESS_BADGES: Record<ClubAccess, string> = {
@@ -247,6 +248,8 @@ export function ClubPanel({ club }: ClubPanelProps) {
         onEdit={canEditRoster ? (player) => setEditor({ mode: "edit", player }) : undefined}
         onDelete={canEditRoster ? handleDeletePlayer : undefined}
       />
+
+      <RatingPanel club={club} />
     </section>
   );
 }

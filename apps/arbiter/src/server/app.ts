@@ -17,7 +17,22 @@ import {
   type PlayerGroup,
   type Viewer,
 } from "../shared/arbiter.js";
-import { InMemoryArbiterRepository, type ArbiterRepository, type ClubData } from "./repository.js";
+import {
+  DEFAULT_INITIAL_RATING,
+  DEFAULT_K_FACTOR,
+  RATING_GAME_RESULTS,
+  isRatingGameResult,
+  mapHallGame,
+  summarizeHallTournament,
+  type HallGameRecord,
+  type RatingGameResult,
+} from "../shared/ratings.js";
+import {
+  InMemoryArbiterRepository,
+  type ArbiterRepository,
+  type ClubData,
+  type RatingGameDraft,
+} from "./repository.js";
 
 const SIGN_IN_REQUIRED = "Sign in with Kibitz ID to use Arbiter.";
 const STUDENT_FORBIDDEN = "Arbiter is not available to student accounts.";
@@ -32,6 +47,18 @@ const COACH_ROLE_REQUIRED = "The assigned coach must have the coach role.";
 const ASSISTANT_ROLE_REQUIRED = "Assistants must be non-student accounts.";
 const ASSISTANT_IS_COACH = "The head coach cannot also be an assistant.";
 const ASSISTANT_DUPLICATE = "That account is already an assistant for this club.";
+const RATING_WRITE_FORBIDDEN = "Only the head coach or an admin can rate games.";
+const INVALID_RATING_BATCH = "Invalid rating batch payload.";
+const UNKNOWN_RATING_PLAYER = "The batch references a player who is not in this club.";
+const DUPLICATE_RATING_REF = "One or more games in this batch were already rated.";
+const HALL_TOURNAMENT_NOT_FOUND = "Hall tournament not found.";
+const HALL_TOURNAMENT_NOT_FINISHED = "Only finished Hall tournaments can be rated.";
+const HALL_TOURNAMENT_NO_GAMES =
+  "This Hall tournament has no completed games with two known players.";
+const HALL_UNMAPPED_PLAYERS = "Add or correct these KibitzIDs on the roster before rating: ";
+const HALL_ALREADY_RATED =
+  "All completed games from this Hall tournament are already rated for this club.";
+const SELF_PAIRING = "A player cannot be paired against themselves.";
 
 const ClubCreateSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -52,6 +79,24 @@ const PlayerInputSchema = z.object({
   kibitzId: z.string().trim().max(64),
   rating: z.number().int().min(0).max(4000).nullable(),
   group: z.enum(PLAYER_GROUPS),
+});
+
+const RatingGameSchema = z
+  .object({
+    whitePlayerId: z.string().uuid(),
+    blackPlayerId: z.string().uuid(),
+    result: z.enum(RATING_GAME_RESULTS),
+  })
+  .refine((value) => value.whitePlayerId !== value.blackPlayerId, {
+    message: SELF_PAIRING,
+  });
+
+const FreePlayBatchSchema = z.object({
+  games: z.array(RatingGameSchema).min(1).max(500),
+});
+
+const HallImportSchema = z.object({
+  tournamentId: z.string().uuid(),
 });
 
 export interface CreateArbiterAppOptions {
@@ -342,6 +387,171 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     const deleted = await repository.deletePlayer(authorization.club.id, c.req.param("playerId"));
     if (!deleted) return c.json({ error: PLAYER_NOT_FOUND }, 404);
     return c.json({ ok: true });
+  });
+
+  app.get("/api/clubs/:clubId/rating-games", async (c) => {
+    const viewer = await authenticateRequest(c);
+    if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
+
+    const authorization = await authorizeClub(viewer, c.req.param("clubId"));
+    if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
+
+    return c.json({ games: await repository.listRatingGames(authorization.club.id) });
+  });
+
+  app.get("/api/clubs/:clubId/hall-tournaments", async (c) => {
+    const viewer = await authenticateRequest(c);
+    if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
+
+    const authorization = await authorizeClub(viewer, c.req.param("clubId"));
+    if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
+
+    const clubId = authorization.club.id;
+    const [found, games] = await Promise.all([
+      repository.listHallTournamentsForClub(clubId),
+      repository.listRatingGames(clubId),
+    ]);
+    const ratedRefs = new Set(
+      games
+        .filter((game) => game.source === "hall" && game.sourceRef !== null)
+        .map((game) => game.sourceRef as string),
+    );
+
+    const tournaments = found
+      .map((tournament) => summarizeHallTournament(tournament, authorization.club.players, ratedRefs))
+      .sort((left, right) => left.title.localeCompare(right.title));
+
+    return c.json({ tournaments });
+  });
+
+  app.post("/api/clubs/:clubId/rating-batches/free-play", requestBodyLimit(), async (c) => {
+    const viewer = await authenticateRequest(c);
+    if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
+
+    const authorization = await authorizeClub(viewer, c.req.param("clubId"));
+    if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
+    if (authorization.access === "assistant") {
+      return c.json({ error: RATING_WRITE_FORBIDDEN }, 403);
+    }
+
+    const parsed = FreePlayBatchSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: INVALID_RATING_BATCH }, 400);
+
+    const result = await repository.rateGames({
+      clubId: authorization.club.id,
+      source: "free_play",
+      initialRating: DEFAULT_INITIAL_RATING,
+      kFactor: DEFAULT_K_FACTOR,
+      games: parsed.data.games,
+    });
+    if (!result.ok) {
+      if (result.error === "unknown_players") {
+        return c.json({ error: UNKNOWN_RATING_PLAYER }, 400);
+      }
+      if (result.error === "duplicate_source_refs") {
+        return c.json({ error: DUPLICATE_RATING_REF }, 409);
+      }
+      return c.json({ error: CLUB_NOT_FOUND }, 404);
+    }
+
+    return c.json(
+      { games: result.games, players: result.players, skipped: result.skipped },
+      201,
+    );
+  });
+
+  app.post("/api/clubs/:clubId/rating-batches/hall", requestBodyLimit(), async (c) => {
+    const viewer = await authenticateRequest(c);
+    if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
+
+    const authorization = await authorizeClub(viewer, c.req.param("clubId"));
+    if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
+    if (authorization.access === "assistant") {
+      return c.json({ error: RATING_WRITE_FORBIDDEN }, 403);
+    }
+
+    const parsed = HallImportSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid Hall tournament payload." }, 400);
+
+    const tournament = await repository.getHallTournament(parsed.data.tournamentId);
+    if (!tournament) return c.json({ error: HALL_TOURNAMENT_NOT_FOUND }, 404);
+    if (tournament.status !== "finished") {
+      return c.json({ error: HALL_TOURNAMENT_NOT_FINISHED }, 400);
+    }
+
+    const ratable = tournament.games.filter(
+      (game): game is HallGameRecord & { result: RatingGameResult } =>
+        game.whiteHandle !== null &&
+        game.blackHandle !== null &&
+        isRatingGameResult(game.result),
+    );
+    if (ratable.length === 0) return c.json({ error: HALL_TOURNAMENT_NO_GAMES }, 400);
+
+    const clubId = authorization.club.id;
+    const existing = await repository.listRatingGames(clubId);
+    const ratedRefs = new Set(
+      existing
+        .filter((game) => game.source === "hall" && game.sourceRef !== null)
+        .map((game) => game.sourceRef as string),
+    );
+    const pending = ratable.filter((game) => !ratedRefs.has(game.id));
+    if (pending.length === 0) return c.json({ error: HALL_ALREADY_RATED }, 409);
+
+    const drafts: RatingGameDraft[] = [];
+    const unmapped = new Set<string>();
+    for (const game of pending) {
+      const mapping = mapHallGame(authorization.club.players, game);
+      if (mapping.kind === "unmapped") {
+        for (const handle of mapping.handles) unmapped.add(handle);
+        continue;
+      }
+      if (mapping.kind !== "mapped") continue;
+      drafts.push({
+        whitePlayerId: mapping.whitePlayerId,
+        blackPlayerId: mapping.blackPlayerId,
+        result: game.result,
+        sourceRef: game.id,
+      });
+    }
+    if (unmapped.size > 0) {
+      const handles = [...unmapped]
+        .sort()
+        .map((handle) => `@${handle}`)
+        .join(", ");
+      return c.json({ error: `${HALL_UNMAPPED_PLAYERS}${handles}` }, 400);
+    }
+    if (drafts.some((draft) => draft.whitePlayerId === draft.blackPlayerId)) {
+      return c.json({ error: SELF_PAIRING }, 400);
+    }
+    if (drafts.length === 0) return c.json({ error: HALL_TOURNAMENT_NO_GAMES }, 400);
+
+    const result = await repository.rateGames({
+      clubId,
+      source: "hall",
+      initialRating: DEFAULT_INITIAL_RATING,
+      kFactor: DEFAULT_K_FACTOR,
+      games: drafts,
+    });
+    if (!result.ok) {
+      if (result.error === "unknown_players") {
+        return c.json({ error: UNKNOWN_RATING_PLAYER }, 400);
+      }
+      if (result.error === "duplicate_source_refs") {
+        return c.json({ error: DUPLICATE_RATING_REF }, 409);
+      }
+      return c.json({ error: CLUB_NOT_FOUND }, 404);
+    }
+    if (result.games.length === 0) return c.json({ error: HALL_ALREADY_RATED }, 409);
+
+    return c.json(
+      {
+        games: result.games,
+        players: result.players,
+        skipped: result.skipped,
+        tournamentTitle: tournament.title,
+      },
+      201,
+    );
   });
 
   return app;

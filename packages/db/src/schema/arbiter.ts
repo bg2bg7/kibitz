@@ -6,6 +6,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { users } from "./identity.js";
@@ -62,4 +63,45 @@ export const clubPlayers = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index("club_players_club_id_idx").on(table.clubId)],
+);
+
+export const ratingSourceEnum = pgEnum("rating_source", ["hall", "free_play"]);
+
+/**
+ * One rated game. Rows keep the names and both before/after ratings they were computed
+ * with so the history stays accurate after a roster row is renamed or deleted.
+ */
+export const ratingGames = pgTable(
+  "rating_games",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    clubId: uuid("club_id")
+      .notNull()
+      .references(() => clubs.id, { onDelete: "cascade" }),
+    source: ratingSourceEnum("source").notNull(),
+    sourceRef: text("source_ref"),
+    sequence: integer("sequence").notNull(),
+    whitePlayerId: uuid("white_player_id").references(() => clubPlayers.id, {
+      onDelete: "set null",
+    }),
+    blackPlayerId: uuid("black_player_id").references(() => clubPlayers.id, {
+      onDelete: "set null",
+    }),
+    whiteName: text("white_name").notNull(),
+    blackName: text("black_name").notNull(),
+    whiteRatingBefore: integer("white_rating_before").notNull(),
+    blackRatingBefore: integer("black_rating_before").notNull(),
+    whiteRatingAfter: integer("white_rating_after").notNull(),
+    blackRatingAfter: integer("black_rating_after").notNull(),
+    result: text("result").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("rating_games_club_created_idx").on(table.clubId, table.createdAt),
+    uniqueIndex("rating_games_club_source_ref_idx").on(
+      table.clubId,
+      table.source,
+      table.sourceRef,
+    ),
+  ],
 );

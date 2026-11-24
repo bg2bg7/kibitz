@@ -2,6 +2,7 @@ import { resolveAuthConfig, signSessionToken } from "@suite/auth-core";
 import type { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { Club, Player, Viewer } from "../shared/arbiter.js";
+import type { RatingBatchResponse } from "../shared/ratings.js";
 import { createArbiterApp } from "./app.js";
 import { InMemoryArbiterRepository, type UserRecord } from "./repository.js";
 
@@ -82,9 +83,18 @@ async function call(
 }
 
 async function createAlpha(app: Hono, admin: UserRecord): Promise<Club> {
+  return createClub(app, admin, "Alpha", "coach_alice");
+}
+
+async function createClub(
+  app: Hono,
+  admin: UserRecord,
+  name: string,
+  coachHandle: string,
+): Promise<Club> {
   const response = await call(app, "POST", "/api/clubs", {
     user: admin,
-    body: { name: "Alpha", coachHandle: "coach_alice" },
+    body: { name, coachHandle },
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as ClubBody).club;
@@ -411,5 +421,443 @@ describe("@suite/arbiter server", () => {
     });
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: "Request body too large." });
+  });
+});
+
+interface RatingGamesBody {
+  games: RatingBatchResponse["games"];
+}
+
+interface HallTournamentsBody {
+  tournaments: Array<{
+    id: string;
+    title: string;
+    gameCount: number;
+    ratableGameCount: number;
+    mappedGameCount: number;
+    importedGameCount: number;
+    unmappedHandles: string[];
+  }>;
+}
+
+async function createRosterPlayer(
+  app: Hono,
+  user: UserRecord,
+  clubId: string,
+  input: { fullName: string; kibitzId: string; rating: number | null },
+): Promise<Player> {
+  const response = await call(app, "POST", `/api/clubs/${clubId}/players`, {
+    user,
+    body: { ...input, group: "KNIGHTS" },
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as PlayerBody).player;
+}
+
+async function ratingHistory(app: Hono, user: UserRecord, clubId: string) {
+  const response = await call(app, "GET", `/api/clubs/${clubId}/rating-games`, { user });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as RatingGamesBody).games;
+}
+
+async function hallTournaments(app: Hono, user: UserRecord, clubId: string) {
+  const response = await call(app, "GET", `/api/clubs/${clubId}/hall-tournaments`, { user });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as HallTournamentsBody).tournaments;
+}
+
+describe("@suite/arbiter rating batches", () => {
+  it("rates a free-play batch, persists it, and exposes the new ratings", async () => {
+    const { app, admin, coachAlice } = setup();
+    const club = await createAlpha(app, admin);
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const bob = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+
+    const response = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/free-play`, {
+      user: coachAlice,
+      body: {
+        games: [{ whitePlayerId: ada.id, blackPlayerId: bob.id, result: "1-0" }],
+      },
+    });
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as RatingBatchResponse;
+
+    expect(body.skipped).toBe(0);
+    expect(body.games).toHaveLength(1);
+    expect(body.games[0]).toMatchObject({
+      clubId: club.id,
+      source: "free_play",
+      sourceRef: null,
+      sequence: 1,
+      whitePlayerId: ada.id,
+      blackPlayerId: bob.id,
+      whiteName: "Ada Lovelace",
+      blackName: "Bob Brass",
+      whiteRatingBefore: 1500,
+      blackRatingBefore: 1500,
+      whiteRatingAfter: 1510,
+      blackRatingAfter: 1490,
+      result: "1-0",
+    });
+    expect(body.players).toEqual([
+      { playerId: ada.id, ratingBefore: 1500, ratingAfter: 1510 },
+      { playerId: bob.id, ratingBefore: 1500, ratingAfter: 1490 },
+    ]);
+
+    const clubs = await listClubs(app, coachAlice);
+    const ratings = new Map(clubs[0]?.players.map((player) => [player.id, player.rating]));
+    expect(ratings.get(ada.id)).toBe(1510);
+    expect(ratings.get(bob.id)).toBe(1490);
+
+    const history = await ratingHistory(app, coachAlice, club.id);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      id: body.games[0]?.id,
+      source: "free_play",
+      sourceRef: null,
+      sequence: 1,
+      whiteRatingAfter: 1510,
+      blackRatingAfter: 1490,
+    });
+  });
+
+  it("keeps free-play writes to the head coach and admins", async () => {
+    const { app, admin, coachAlice, coachAmy } = setup();
+    const club = await createAlpha(app, admin);
+    await call(app, "POST", `/api/clubs/${club.id}/assistants`, {
+      user: admin,
+      body: { handle: coachAmy.handle },
+    });
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const bob = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+
+    const assistantAttempt = await call(
+      app,
+      "POST",
+      `/api/clubs/${club.id}/rating-batches/free-play`,
+      {
+        user: coachAmy,
+        body: { games: [{ whitePlayerId: ada.id, blackPlayerId: bob.id, result: "1-0" }] },
+      },
+    );
+    expect(assistantAttempt.status).toBe(403);
+    expect(((await assistantAttempt.json()) as ErrorBody).error).toBe(
+      "Only the head coach or an admin can rate games.",
+    );
+    expect(await ratingHistory(app, coachAmy, club.id)).toEqual([]);
+  });
+
+  it("rejects batches that reference outside players or malformed games", async () => {
+    const { app, admin, coachAlice, coachBob } = setup();
+    const club = await createAlpha(app, admin);
+    const otherClub = await createClub(app, admin, "Beta", "coach_bob");
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const bob = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+    const outsider = await createRosterPlayer(app, coachBob, otherClub.id, {
+      fullName: "Zed Zinc",
+      kibitzId: "zed",
+      rating: 1500,
+    });
+
+    const crossClub = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/free-play`, {
+      user: coachAlice,
+      body: { games: [{ whitePlayerId: ada.id, blackPlayerId: outsider.id, result: "1-0" }] },
+    });
+    expect(crossClub.status).toBe(400);
+    expect(((await crossClub.json()) as ErrorBody).error).toBe(
+      "The batch references a player who is not in this club.",
+    );
+
+    const selfPair = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/free-play`, {
+      user: coachAlice,
+      body: { games: [{ whitePlayerId: ada.id, blackPlayerId: ada.id, result: "1-0" }] },
+    });
+    expect(selfPair.status).toBe(400);
+    expect(((await selfPair.json()) as ErrorBody).error).toBe("Invalid rating batch payload.");
+
+    const badResult = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/free-play`, {
+      user: coachAlice,
+      body: { games: [{ whitePlayerId: ada.id, blackPlayerId: bob.id, result: "*" }] },
+    });
+    expect(badResult.status).toBe(400);
+    expect(((await badResult.json()) as ErrorBody).error).toBe("Invalid rating batch payload.");
+
+    const empty = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/free-play`, {
+      user: coachAlice,
+      body: { games: [] },
+    });
+    expect(empty.status).toBe(400);
+
+    expect(await ratingHistory(app, coachAlice, club.id)).toEqual([]);
+  });
+
+  it("imports a finished Hall tournament exactly once", async () => {
+    const { app, admin, coachAlice, repository } = setup();
+    const club = await createAlpha(app, admin);
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const bob = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+    const tournament = repository.seedHallTournament({
+      title: "Spring Open",
+      games: [{ whiteHandle: "ada", blackHandle: "BOB", result: "1-0" }],
+    });
+
+    const imported = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(imported.status).toBe(201);
+    const body = (await imported.json()) as RatingBatchResponse;
+    expect(body.tournamentTitle).toBe("Spring Open");
+    expect(body.games).toHaveLength(1);
+    expect(body.games[0]).toMatchObject({
+      source: "hall",
+      sourceRef: tournament.games[0]?.id,
+      sequence: 1,
+      whitePlayerId: ada.id,
+      blackPlayerId: bob.id,
+      whiteRatingAfter: 1510,
+      blackRatingAfter: 1490,
+    });
+
+    const again = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as ErrorBody).error).toBe(
+      "All completed games from this Hall tournament are already rated for this club.",
+    );
+    expect(await ratingHistory(app, coachAlice, club.id)).toHaveLength(1);
+
+    const clubs = await listClubs(app, coachAlice);
+    const ratings = new Map(clubs[0]?.players.map((player) => [player.id, player.rating]));
+    expect(ratings.get(ada.id)).toBe(1510);
+    expect(ratings.get(bob.id)).toBe(1490);
+
+    const summaries = await hallTournaments(app, coachAlice, club.id);
+    expect(summaries).toEqual([
+      {
+        id: tournament.id,
+        title: "Spring Open",
+        gameCount: 1,
+        ratableGameCount: 1,
+        mappedGameCount: 1,
+        importedGameCount: 1,
+        unmappedHandles: [],
+      },
+    ]);
+  });
+
+  it("refuses Hall tournaments that are not finished", async () => {
+    const { app, admin, coachAlice, repository } = setup();
+    const club = await createAlpha(app, admin);
+    await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const tournament = repository.seedHallTournament({
+      title: "Live Open",
+      status: "active",
+      games: [{ whiteHandle: "ada", blackHandle: "ada", result: "1-0" }],
+    });
+
+    const response = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ErrorBody).error).toBe(
+      "Only finished Hall tournaments can be rated.",
+    );
+
+    const missing = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: "99999999-9999-4999-8999-999999999999" },
+    });
+    expect(missing.status).toBe(404);
+    expect(((await missing.json()) as ErrorBody).error).toBe("Hall tournament not found.");
+  });
+
+  it("blocks the import until every rostered participant has a KibitzID", async () => {
+    const { app, admin, coachAlice, repository } = setup();
+    const club = await createAlpha(app, admin);
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const carol = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Carol Cole",
+      kibitzId: "",
+      rating: 1500,
+    });
+    const tournament = repository.seedHallTournament({
+      title: "Autumn Open",
+      games: [{ whiteHandle: "ada", blackHandle: "carol", result: "0-1" }],
+    });
+
+    const summariesBefore = await hallTournaments(app, coachAlice, club.id);
+    expect(summariesBefore).toEqual([
+      {
+        id: tournament.id,
+        title: "Autumn Open",
+        gameCount: 1,
+        ratableGameCount: 1,
+        mappedGameCount: 0,
+        importedGameCount: 0,
+        unmappedHandles: ["carol"],
+      },
+    ]);
+
+    const blocked = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(blocked.status).toBe(400);
+    expect(((await blocked.json()) as ErrorBody).error).toBe(
+      "Add or correct these KibitzIDs on the roster before rating: @carol",
+    );
+    expect(await ratingHistory(app, coachAlice, club.id)).toEqual([]);
+    const untouched = await listClubs(app, coachAlice);
+    expect(untouched[0]?.players.map((player) => player.rating)).toEqual([1500, 1500]);
+
+    const fixed = await call(app, "PATCH", `/api/clubs/${club.id}/players/${carol.id}`, {
+      user: coachAlice,
+      body: { fullName: "Carol Cole", kibitzId: "carol", rating: 1500, group: "KNIGHTS" },
+    });
+    expect(fixed.status).toBe(200);
+
+    const imported = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(imported.status).toBe(201);
+    const body = (await imported.json()) as RatingBatchResponse;
+    expect(body.players).toEqual([
+      { playerId: ada.id, ratingBefore: 1500, ratingAfter: 1490 },
+      { playerId: carol.id, ratingBefore: 1500, ratingAfter: 1510 },
+    ]);
+  });
+
+  it("skips guest games when at least one Hall game involves the roster", async () => {
+    const { app, admin, coachAlice, repository } = setup();
+    const club = await createAlpha(app, admin);
+    const ada = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const bob = await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+    const tournament = repository.seedHallTournament({
+      title: "Club Night",
+      games: [
+        { round: 1, whiteHandle: "ada", blackHandle: "bob", result: "1/2-1/2" },
+        { round: 2, whiteHandle: null, blackHandle: null, result: "1-0" },
+        { round: 3, whiteHandle: "carol", blackHandle: "dave", result: "1-0" },
+        { round: 4, whiteHandle: "ada", blackHandle: "bob", result: "*" },
+      ],
+    });
+
+    const imported = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: tournament.id },
+    });
+    expect(imported.status).toBe(201);
+    const body = (await imported.json()) as RatingBatchResponse;
+    expect(body.games).toHaveLength(1);
+    expect(body.games[0]).toMatchObject({
+      sequence: 1,
+      whiteRatingBefore: 1500,
+      blackRatingBefore: 1500,
+      result: "1/2-1/2",
+    });
+    expect(body.players).toEqual([
+      { playerId: ada.id, ratingBefore: 1500, ratingAfter: 1500 },
+      { playerId: bob.id, ratingBefore: 1500, ratingAfter: 1500 },
+    ]);
+
+    const summaries = await hallTournaments(app, coachAlice, club.id);
+    expect(summaries[0]).toMatchObject({
+      gameCount: 4,
+      ratableGameCount: 2,
+      mappedGameCount: 1,
+      importedGameCount: 1,
+      unmappedHandles: [],
+    });
+  });
+
+  it("keeps Hall imports closed to assistants", async () => {
+    const { app, admin, coachAlice, coachAmy, repository } = setup();
+    const club = await createAlpha(app, admin);
+    await call(app, "POST", `/api/clubs/${club.id}/assistants`, {
+      user: admin,
+      body: { handle: coachAmy.handle },
+    });
+    await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Bob Brass",
+      kibitzId: "bob",
+      rating: 1500,
+    });
+    const tournament = repository.seedHallTournament({
+      title: "Winter Open",
+      games: [{ whiteHandle: "ada", blackHandle: "bob", result: "1-0" }],
+    });
+
+    const attempt = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAmy,
+      body: { tournamentId: tournament.id },
+    });
+    expect(attempt.status).toBe(403);
+    expect(((await attempt.json()) as ErrorBody).error).toBe(
+      "Only the head coach or an admin can rate games.",
+    );
+
+    const assistantHistory = await call(app, "GET", `/api/clubs/${club.id}/rating-games`, {
+      user: coachAmy,
+    });
+    expect(assistantHistory.status).toBe(200);
+    expect(await assistantHistory.json()).toEqual({ games: [] });
   });
 });

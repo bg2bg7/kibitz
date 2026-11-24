@@ -6,14 +6,27 @@ import {
   clubAssistants,
   clubPlayers,
   clubs,
+  desc,
   eq,
   inArray,
   or,
+  ratingGames,
   sql,
+  tournamentGames,
+  tournaments,
   users,
   type SuiteDatabase,
 } from "@suite/db";
 import type { Assistant, Club, Player, PlayerGroup } from "../shared/arbiter.js";
+import {
+  computeRatingBatch,
+  normalizeKibitzId,
+  type HallTournamentRecord,
+  type RatingGameRecord,
+  type RatingGameResult,
+  type RatingSource,
+  type RatedPlayer,
+} from "../shared/ratings.js";
 
 export interface UserRecord {
   id: string;
@@ -51,6 +64,27 @@ export interface UpdatePlayerInput extends CreatePlayerInput {
   playerId: string;
 }
 
+export interface RatingGameDraft {
+  whitePlayerId: string;
+  blackPlayerId: string;
+  result: RatingGameResult;
+  sourceRef?: string | null;
+}
+
+export interface RateGamesInput {
+  clubId: string;
+  source: RatingSource;
+  initialRating: number;
+  kFactor: number;
+  games: readonly RatingGameDraft[];
+}
+
+export type RateGamesResult =
+  | { ok: true; games: RatingGameRecord[]; players: RatedPlayer[]; skipped: number }
+  | { ok: false; error: "club_not_found" }
+  | { ok: false; error: "unknown_players"; playerIds: string[] }
+  | { ok: false; error: "duplicate_source_refs"; sourceRefs: string[] };
+
 export interface ArbiterRepository {
   readonly storageKind: "postgres" | "memory";
   findUserById(userId: string): Promise<UserRecord | null>;
@@ -66,6 +100,10 @@ export interface ArbiterRepository {
   createPlayer(input: CreatePlayerInput): Promise<Player>;
   updatePlayer(input: UpdatePlayerInput): Promise<Player | null>;
   deletePlayer(clubId: string, playerId: string): Promise<boolean>;
+  listRatingGames(clubId: string): Promise<RatingGameRecord[]>;
+  getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null>;
+  listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]>;
+  rateGames(input: RateGamesInput): Promise<RateGamesResult>;
 }
 
 function toPlayer(row: {
@@ -83,6 +121,56 @@ function toPlayer(row: {
     kibitzId: row.kibitzId,
     rating: row.rating,
     group: row.group,
+  };
+}
+
+/** Drops null refs, then reports every source ref that appears more than once. */
+function duplicateSourceRefs(games: readonly RatingGameDraft[]): string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const game of games) {
+    const ref = game.sourceRef ?? null;
+    if (ref === null) continue;
+    if (seen.has(ref)) duplicates.add(ref);
+    seen.add(ref);
+  }
+  return [...duplicates].sort();
+}
+
+function toRatingGame(row: {
+  id: string;
+  clubId: string;
+  source: RatingSource;
+  sourceRef: string | null;
+  sequence: number;
+  whitePlayerId: string | null;
+  blackPlayerId: string | null;
+  whiteName: string;
+  blackName: string;
+  whiteRatingBefore: number;
+  blackRatingBefore: number;
+  whiteRatingAfter: number;
+  blackRatingAfter: number;
+  result: string;
+  createdAt: Date;
+}): RatingGameRecord {
+  return {
+    id: row.id,
+    clubId: row.clubId,
+    source: row.source,
+    sourceRef: row.sourceRef,
+    sequence: row.sequence,
+    whitePlayerId: row.whitePlayerId,
+    blackPlayerId: row.blackPlayerId,
+    whiteName: row.whiteName,
+    blackName: row.blackName,
+    whiteRatingBefore: row.whiteRatingBefore,
+    blackRatingBefore: row.blackRatingBefore,
+    whiteRatingAfter: row.whiteRatingAfter,
+    blackRatingAfter: row.blackRatingAfter,
+    // Only validated results are ever written, so the stored text narrows safely.
+    result: row.result as RatingGameResult,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -342,6 +430,202 @@ export class PostgresArbiterRepository implements ArbiterRepository {
       .returning({ id: clubPlayers.id });
     return rows.length > 0;
   }
+
+  async listRatingGames(clubId: string): Promise<RatingGameRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(ratingGames)
+      .where(eq(ratingGames.clubId, clubId))
+      .orderBy(desc(ratingGames.createdAt), asc(ratingGames.sequence));
+    return rows.map(toRatingGame);
+  }
+
+  async getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null> {
+    const tournamentRows = await this.db
+      .select({ id: tournaments.id, title: tournaments.title, status: tournaments.status })
+      .from(tournaments)
+      .where(eq(tournaments.id, tournamentId))
+      .limit(1);
+    const tournament = tournamentRows[0];
+    if (!tournament) return null;
+
+    const gameRows = await this.db
+      .select({
+        id: tournamentGames.id,
+        round: tournamentGames.round,
+        whiteUserId: tournamentGames.whiteUserId,
+        blackUserId: tournamentGames.blackUserId,
+        result: tournamentGames.result,
+      })
+      .from(tournamentGames)
+      .where(eq(tournamentGames.tournamentId, tournamentId))
+      .orderBy(
+        asc(tournamentGames.round),
+        asc(tournamentGames.startedAt),
+        asc(tournamentGames.id),
+      );
+
+    const handles = await this.handlesById(
+      gameRows.flatMap((row) =>
+        [row.whiteUserId, row.blackUserId].filter((id): id is string => id !== null),
+      ),
+    );
+
+    return {
+      id: tournament.id,
+      title: tournament.title,
+      status: tournament.status,
+      games: gameRows.map((row) => ({
+        id: row.id,
+        round: row.round,
+        whiteHandle: row.whiteUserId ? (handles.get(row.whiteUserId) ?? null) : null,
+        blackHandle: row.blackUserId ? (handles.get(row.blackUserId) ?? null) : null,
+        result: row.result,
+      })),
+    };
+  }
+
+  async listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]> {
+    const rosterRows = await this.db
+      .select({ kibitzId: clubPlayers.kibitzId })
+      .from(clubPlayers)
+      .where(eq(clubPlayers.clubId, clubId));
+    const wanted = new Set(
+      rosterRows.map((row) => normalizeKibitzId(row.kibitzId)).filter((id) => id !== ""),
+    );
+    if (wanted.size === 0) return [];
+
+    const tournamentRows = await this.db
+      .select({ id: tournaments.id })
+      .from(tournaments)
+      .where(eq(tournaments.status, "finished"))
+      .orderBy(desc(tournaments.createdAt));
+
+    const loaded = await Promise.all(
+      tournamentRows.map((row) => this.getHallTournament(row.id)),
+    );
+    return loaded.filter(
+      (tournament): tournament is HallTournamentRecord =>
+        tournament !== null &&
+        tournament.games.some(
+          (game) =>
+            (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
+            (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
+        ),
+    );
+  }
+
+  async rateGames(input: RateGamesInput): Promise<RateGamesResult> {
+    if (input.games.length === 0) {
+      return { ok: true, games: [], players: [], skipped: 0 };
+    }
+
+    const duplicateRefs = duplicateSourceRefs(input.games);
+    if (duplicateRefs.length > 0) {
+      return { ok: false, error: "duplicate_source_refs", sourceRefs: duplicateRefs };
+    }
+
+    const playerIds = [
+      ...new Set(input.games.flatMap((game) => [game.whitePlayerId, game.blackPlayerId])),
+    ].sort();
+    const sourceRefs = input.games
+      .map((game) => game.sourceRef ?? null)
+      .filter((ref): ref is string => ref !== null);
+
+    return this.db.transaction(async (tx): Promise<RateGamesResult> => {
+      // Locking the roster rows keeps concurrent batches from rating the same players twice.
+      const lockedRows = await tx
+        .select({
+          id: clubPlayers.id,
+          fullName: clubPlayers.fullName,
+          rating: clubPlayers.rating,
+        })
+        .from(clubPlayers)
+        .where(and(eq(clubPlayers.clubId, input.clubId), inArray(clubPlayers.id, playerIds)))
+        .for("update");
+
+      const locked = new Set(lockedRows.map((row) => row.id));
+      const missing = playerIds.filter((id) => !locked.has(id));
+      if (missing.length > 0) return { ok: false, error: "unknown_players", playerIds: missing };
+
+      let pending = input.games;
+      let skipped = 0;
+      if (sourceRefs.length > 0) {
+        const ratedRows = await tx
+          .select({ sourceRef: ratingGames.sourceRef })
+          .from(ratingGames)
+          .where(
+            and(
+              eq(ratingGames.clubId, input.clubId),
+              eq(ratingGames.source, input.source),
+              inArray(ratingGames.sourceRef, sourceRefs),
+            ),
+          );
+        const rated = new Set(
+          ratedRows.map((row) => row.sourceRef).filter((ref): ref is string => ref !== null),
+        );
+        pending = input.games.filter((game) => game.sourceRef == null || !rated.has(game.sourceRef));
+        skipped = input.games.length - pending.length;
+      }
+      if (pending.length === 0) return { ok: true, games: [], players: [], skipped };
+
+      const computation = computeRatingBatch(
+        lockedRows,
+        pending.map((game) => ({
+          whitePlayerId: game.whitePlayerId,
+          blackPlayerId: game.blackPlayerId,
+          result: game.result,
+        })),
+        { initialRating: input.initialRating, kFactor: input.kFactor },
+      );
+
+      const now = new Date();
+      const inserted = await tx
+        .insert(ratingGames)
+        .values(
+          computation.games.map((game, index) => ({
+            clubId: input.clubId,
+            source: input.source,
+            sourceRef: pending[index]?.sourceRef ?? null,
+            sequence: game.sequence,
+            whitePlayerId: game.whitePlayerId,
+            blackPlayerId: game.blackPlayerId,
+            whiteName: game.whiteName,
+            blackName: game.blackName,
+            whiteRatingBefore: game.whiteRatingBefore,
+            blackRatingBefore: game.blackRatingBefore,
+            whiteRatingAfter: game.whiteRatingAfter,
+            blackRatingAfter: game.blackRatingAfter,
+            result: game.result,
+          })),
+        )
+        .returning();
+
+      for (const player of computation.players) {
+        await tx
+          .update(clubPlayers)
+          .set({ rating: player.ratingAfter, updatedAt: now })
+          .where(eq(clubPlayers.id, player.playerId));
+      }
+
+      return {
+        ok: true,
+        games: inserted.map(toRatingGame),
+        players: computation.players,
+        skipped,
+      };
+    });
+  }
+
+  private async handlesById(ids: string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.db
+      .select({ id: users.id, handle: users.handle })
+      .from(users)
+      .where(inArray(users.id, unique));
+    return new Map(rows.map((row) => [row.id, row.handle]));
+  }
 }
 
 interface MemoryClub {
@@ -369,6 +653,8 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
   private readonly clubRows = new Map<string, MemoryClub>();
   private readonly assistantRows = new Map<string, MemoryAssistant>();
   private readonly playerRows = new Map<string, MemoryPlayer>();
+  private readonly ratingRows = new Map<string, RatingGameRecord>();
+  private readonly hallTournaments = new Map<string, HallTournamentRecord>();
 
   seedUser(input: {
     id?: string;
@@ -384,6 +670,34 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
     };
     this.users.set(record.id, record);
     return record;
+  }
+
+  /** Seeds a Hall tournament so server tests can exercise the import adapter. */
+  seedHallTournament(input: {
+    title: string;
+    status?: "scheduled" | "active" | "finished";
+    games: Array<{
+      id?: string;
+      round?: number;
+      whiteHandle: string | null;
+      blackHandle: string | null;
+      result: string;
+    }>;
+  }): HallTournamentRecord {
+    const tournament: HallTournamentRecord = {
+      id: randomUUID(),
+      title: input.title,
+      status: input.status ?? "finished",
+      games: input.games.map((game) => ({
+        id: game.id ?? randomUUID(),
+        round: game.round ?? 1,
+        whiteHandle: game.whiteHandle,
+        blackHandle: game.blackHandle,
+        result: game.result,
+      })),
+    };
+    this.hallTournaments.set(tournament.id, tournament);
+    return tournament;
   }
 
   async findUserById(userId: string): Promise<UserRecord | null> {
@@ -489,6 +803,9 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
     for (const [key, row] of this.playerRows) {
       if (row.clubId === clubId) this.playerRows.delete(key);
     }
+    for (const [key, row] of this.ratingRows) {
+      if (row.clubId === clubId) this.ratingRows.delete(key);
+    }
     return true;
   }
 
@@ -537,7 +854,121 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
     const player = this.playerRows.get(playerId);
     if (!player || player.clubId !== clubId) return false;
     this.playerRows.delete(playerId);
+    for (const [key, row] of this.ratingRows) {
+      this.ratingRows.set(key, {
+        ...row,
+        whitePlayerId: row.whitePlayerId === playerId ? null : row.whitePlayerId,
+        blackPlayerId: row.blackPlayerId === playerId ? null : row.blackPlayerId,
+      });
+    }
     return true;
+  }
+
+  async listRatingGames(clubId: string): Promise<RatingGameRecord[]> {
+    return [...this.ratingRows.values()]
+      .filter((row) => row.clubId === clubId)
+      .sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) || left.sequence - right.sequence,
+      );
+  }
+
+  async getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null> {
+    return this.hallTournaments.get(tournamentId) ?? null;
+  }
+
+  async listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]> {
+    const wanted = new Set(
+      [...this.playerRows.values()]
+        .filter((row) => row.clubId === clubId)
+        .map((row) => normalizeKibitzId(row.kibitzId))
+        .filter((id) => id !== ""),
+    );
+    if (wanted.size === 0) return [];
+
+    return [...this.hallTournaments.values()].filter(
+      (tournament) =>
+        tournament.status === "finished" &&
+        tournament.games.some(
+          (game) =>
+            (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
+            (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
+        ),
+    );
+  }
+
+  async rateGames(input: RateGamesInput): Promise<RateGamesResult> {
+    if (input.games.length === 0) {
+      return { ok: true, games: [], players: [], skipped: 0 };
+    }
+
+    const duplicateRefs = duplicateSourceRefs(input.games);
+    if (duplicateRefs.length > 0) {
+      return { ok: false, error: "duplicate_source_refs", sourceRefs: duplicateRefs };
+    }
+
+    const playerIds = [
+      ...new Set(input.games.flatMap((game) => [game.whitePlayerId, game.blackPlayerId])),
+    ].sort();
+    const missing = playerIds.filter((id) => {
+      const row = this.playerRows.get(id);
+      return !row || row.clubId !== input.clubId;
+    });
+    if (missing.length > 0) return { ok: false, error: "unknown_players", playerIds: missing };
+
+    const lockedRows = playerIds.map((id) => this.playerRows.get(id) as MemoryPlayer);
+    const ratedRefs = new Set(
+      [...this.ratingRows.values()]
+        .filter((row) => row.clubId === input.clubId && row.source === input.source)
+        .map((row) => row.sourceRef)
+        .filter((ref): ref is string => ref !== null),
+    );
+    const pending = input.games.filter(
+      (game) => game.sourceRef == null || !ratedRefs.has(game.sourceRef),
+    );
+    const skipped = input.games.length - pending.length;
+    if (pending.length === 0) return { ok: true, games: [], players: [], skipped };
+
+    const computation = computeRatingBatch(
+      lockedRows,
+      pending.map((game) => ({
+        whitePlayerId: game.whitePlayerId,
+        blackPlayerId: game.blackPlayerId,
+        result: game.result,
+      })),
+      { initialRating: input.initialRating, kFactor: input.kFactor },
+    );
+
+    const now = new Date().toISOString();
+    const created = computation.games.map((game, index): RatingGameRecord => {
+      const record: RatingGameRecord = {
+        id: randomUUID(),
+        clubId: input.clubId,
+        source: input.source,
+        sourceRef: pending[index]?.sourceRef ?? null,
+        sequence: game.sequence,
+        whitePlayerId: game.whitePlayerId,
+        blackPlayerId: game.blackPlayerId,
+        whiteName: game.whiteName,
+        blackName: game.blackName,
+        whiteRatingBefore: game.whiteRatingBefore,
+        blackRatingBefore: game.blackRatingBefore,
+        whiteRatingAfter: game.whiteRatingAfter,
+        blackRatingAfter: game.blackRatingAfter,
+        result: game.result,
+        createdAt: now,
+      };
+      return record;
+    });
+    for (const record of created) this.ratingRows.set(record.id, record);
+    for (const player of computation.players) {
+      const row = this.playerRows.get(player.playerId);
+      if (!row) continue;
+      row.rating = player.ratingAfter;
+      row.updatedAt = now;
+    }
+
+    return { ok: true, games: created, players: computation.players, skipped };
   }
 
   private assistantKey(clubId: string, userId: string): string {

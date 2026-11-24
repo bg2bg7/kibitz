@@ -7,6 +7,12 @@ import type {
   Player,
   PlayerDraft,
 } from "../shared/arbiter.js";
+import type {
+  HallTournamentSummary,
+  RatingBatchResponse,
+  RatingGameInput,
+  RatingGameRecord,
+} from "../shared/ratings.js";
 
 const VITE_ENV = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
 
@@ -124,5 +130,43 @@ export async function deletePlayer(clubId: string, playerId: string): Promise<vo
   await request<{ ok: true }>(
     "DELETE",
     `/api/clubs/${encodeURIComponent(clubId)}/players/${encodeURIComponent(playerId)}`,
+  );
+}
+
+export async function fetchRatingGames(clubId: string): Promise<RatingGameRecord[]> {
+  const body = await request<{ games: RatingGameRecord[] }>(
+    "GET",
+    `/api/clubs/${encodeURIComponent(clubId)}/rating-games`,
+  );
+  return body.games;
+}
+
+export async function fetchHallTournaments(clubId: string): Promise<HallTournamentSummary[]> {
+  const body = await request<{ tournaments: HallTournamentSummary[] }>(
+    "GET",
+    `/api/clubs/${encodeURIComponent(clubId)}/hall-tournaments`,
+  );
+  return body.tournaments;
+}
+
+export async function rateHallTournament(
+  clubId: string,
+  tournamentId: string,
+): Promise<RatingBatchResponse> {
+  return request<RatingBatchResponse>(
+    "POST",
+    `/api/clubs/${encodeURIComponent(clubId)}/rating-batches/hall`,
+    { tournamentId },
+  );
+}
+
+export async function rateFreePlayBatch(
+  clubId: string,
+  games: ReadonlyArray<Pick<RatingGameInput, "whitePlayerId" | "blackPlayerId" | "result">>,
+): Promise<RatingBatchResponse> {
+  return request<RatingBatchResponse>(
+    "POST",
+    `/api/clubs/${encodeURIComponent(clubId)}/rating-batches/free-play`,
+    { games },
   );
 }

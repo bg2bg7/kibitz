@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchKibitzSession, type KibitzSessionUser } from "@suite/ui";
 import type { Club, ClubCreateInput, ClubUpdateInput, PlayerDraft } from "../../shared/arbiter.js";
+import type { RatedPlayer } from "../../shared/ratings.js";
 import {
   ArbiterApiError,
   addAssistant as addAssistantRequest,
@@ -366,6 +367,26 @@ export function ArbiterProvider({
     [activeClubId, clubs],
   );
 
+  const applyPlayerRatings = useCallback(
+    (clubId: string, rated: readonly RatedPlayer[]) => {
+      if (rated.length === 0) return;
+      const ratings = new Map(rated.map((player) => [player.playerId, player.ratingAfter]));
+      updateLoadedClubs((previous) => {
+        const club = previous.find((entry) => entry.id === clubId);
+        if (!club) return previous;
+        return withPlayer(
+          previous,
+          clubId,
+          club.players.map((player) => {
+            const rating = ratings.get(player.id);
+            return rating === undefined ? player : { ...player, rating };
+          }),
+        );
+      });
+    },
+    [updateLoadedClubs],
+  );
+
   const value = useMemo<ArbiterContextValue>(
     () => ({
       sessionUser,
@@ -387,10 +408,12 @@ export function ArbiterProvider({
       createPlayer,
       updatePlayer,
       deletePlayer,
+      applyPlayerRatings,
     }),
     [
       activeClub,
       addAssistant,
+      applyPlayerRatings,
       clubs,
       createClub,
       createPlayer,
