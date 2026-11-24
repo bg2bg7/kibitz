@@ -83,6 +83,7 @@ describe("@suite/ui", () => {
       "hall",
       "arbiter",
       "seconds",
+      "praxis",
       "id",
     ]);
 
@@ -96,6 +97,8 @@ describe("@suite/ui", () => {
     expect(resolveApiUrl("hall")).toBe("http://localhost:4003");
     expect(resolveApiUrl("seconds")).toBe("http://localhost:4004");
     expect(resolveApiUrl("arbiter")).toBe("http://localhost:4005");
+    expect(resolveServiceUrl("praxis")).toBe("http://localhost:5177");
+    expect(resolveApiUrl("praxis")).toBe("http://localhost:4006");
     expect(
       resolveApiUrl("arbiter", { env: { VITE_ARBITER_API_URL: "http://127.0.0.1:4444/" } }),
     ).toBe("http://127.0.0.1:4444");

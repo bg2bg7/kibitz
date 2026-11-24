@@ -5,7 +5,7 @@ import { SUITE_SERVICES } from "@suite/ui";
 import { App } from "./App";
 
 describe("@suite/kibitz homepage", () => {
-  it("renders Kibitz branding, top-menu Sign in prompt, and links to all six suite services", () => {
+  it("renders Kibitz branding, top-menu Sign in prompt, and links to all suite services", () => {
     const html = renderToStaticMarkup(createElement(App));
 
     expect(html).toContain("Kibitz");

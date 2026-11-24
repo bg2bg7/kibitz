@@ -1,5 +1,5 @@
 export type SuiteServiceId =
-  "kibitz" | "scribe" | "lecture" | "hall" | "arbiter" | "seconds" | "id";
+  "kibitz" | "scribe" | "lecture" | "hall" | "arbiter" | "seconds" | "praxis" | "id";
 
 export type SuiteSubServiceId = Exclude<SuiteServiceId, "kibitz">;
 
@@ -90,6 +90,19 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
     envVar: "VITE_SECONDS_URL",
   },
   {
+    id: "praxis",
+    name: "Praxis",
+    tagline: "Tunable Coordinate Trainer",
+    description:
+      "Drill square recognition against the clock, then let coaches assign drills with tuned time limits, board orientation, piece visibility, and coordinate markers.",
+    subdomain: "praxis",
+    devPort: 5177,
+    apiPort: 4006,
+    status: "available",
+    privacyBadge: "Coach-Assigned · Score Tracking",
+    envVar: "VITE_PRAXIS_URL",
+  },
+  {
     id: "id",
     name: "Kibitz ID",
     tagline: "Invite-Only Identity & Linking",
@@ -104,7 +117,7 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   },
 ] as const;
 
-export type SuiteApiServiceId = "id" | "lecture" | "hall" | "seconds" | "arbiter";
+export type SuiteApiServiceId = "id" | "lecture" | "hall" | "seconds" | "arbiter" | "praxis";
 
 const API_SERVICE_CONFIG: Record<SuiteApiServiceId, { port: number; envVar: string }> = {
   id: { port: 4001, envVar: "VITE_ID_API_URL" },
@@ -112,6 +125,7 @@ const API_SERVICE_CONFIG: Record<SuiteApiServiceId, { port: number; envVar: stri
   hall: { port: 4003, envVar: "VITE_HALL_API_URL" },
   seconds: { port: 4004, envVar: "VITE_SECONDS_API_URL" },
   arbiter: { port: 4005, envVar: "VITE_ARBITER_API_URL" },
+  praxis: { port: 4006, envVar: "VITE_PRAXIS_API_URL" },
 };
 
 const KNOWN_SUBDOMAINS = new Set(["www", ...SUITE_SERVICES.map((service) => service.subdomain)]);
@@ -191,8 +205,8 @@ export function resolveServiceUrl(
 }
 
 /**
- * Resolves the backend API base URL for hybrid services (`id`, `lecture`, `hall`, `seconds`, `arbiter`).
- * Uses `VITE_*_API_URL` overrides first, localhost dev ports (`4001`–`4005`) locally,
+ * Resolves the backend API base URL for hybrid services (`id`, `lecture`, `hall`, `seconds`, `arbiter`, `praxis`).
+ * Uses `VITE_*_API_URL` overrides first, localhost dev ports (`4001`–`4006`) locally,
  * and `<service>.<rootDomain>` in production.
  */
 export function resolveApiUrl(

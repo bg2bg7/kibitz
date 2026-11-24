@@ -225,7 +225,7 @@ export function App() {
               </h2>
               <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
                 Each service runs on its own subdomain with strict self-hosting boundaries. Scribe,
-                Lecture, and Kibitz ID are ready today; the remaining services are in active
+                Lecture, Arbiter, Seconds, Praxis, and Kibitz ID are ready today; Hall is in active
                 development.
               </p>
             </div>

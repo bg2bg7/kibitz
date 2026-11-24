@@ -1,0 +1,47 @@
+{
+  "name": "@suite/praxis",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "pnpm run '/^dev:/'",
+    "dev:server": "tsx watch src/server/index.ts",
+    "dev:web": "vite --port 5177 --strictPort",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "preview": "vite preview --port 5177 --strictPort",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@suite/auth-core": "workspace:*",
+    "@suite/chess-core": "workspace:*",
+    "@suite/db": "workspace:*",
+    "@suite/server-kit": "workspace:*",
+    "@suite/ui": "workspace:*",
+    "hono": "^4.13.20",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@suite/tsconfig": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^31.0.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

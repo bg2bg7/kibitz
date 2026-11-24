@@ -118,6 +118,12 @@ async function verifyEslintGuardrails() {
       expectedRule: "no-restricted-imports",
     },
     {
+      name: "apps/praxis web client importing @suite/db",
+      filePath: path.join(REPO_ROOT, "apps/praxis/src/web/__boundary_probe__.ts"),
+      code: 'import { praxisAttempts } from "@suite/db";\nexport const t = praxisAttempts;\n',
+      expectedRule: "no-restricted-imports",
+    },
+    {
       name: "apps/scribe local code importing @suite/auth-core outside src/publish",
       filePath: path.join(REPO_ROOT, "apps/scribe/src/local/__boundary_probe__.ts"),
       code: 'import type { SessionPayload } from "@suite/auth-core";\nexport type T = SessionPayload;\n',
@@ -222,6 +228,7 @@ async function auditDeterministicDevPorts() {
     scribe: 5174,
     arbiter: 5175,
     seconds: 5176,
+    praxis: 5177,
   };
 
   for (const [appName, port] of Object.entries(expectedPorts)) {

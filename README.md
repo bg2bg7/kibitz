@@ -41,6 +41,11 @@ pnpm db:migrate # Applies any newer Drizzle migrations added after initial volum
 pnpm dev
 ```
 
+`pnpm dev` uses a small wrapper (`scripts/dev.mjs`) that clears orphaned suite listeners left by an
+earlier Turbo run, refuses to kill unrelated processes on those ports, and terminates the whole dev
+process tree on exit. If a port is held by an unrelated process, the wrapper reports the PID and
+command instead of starting a partially broken suite.
+
 Or run a single workspace (for example, offline `arbiter` or `kibitz`):
 
 ```bash

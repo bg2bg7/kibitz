@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
-const ALL_APP_NAMES = ["kibitz", "id", "lecture", "scribe", "arbiter", "hall", "seconds"];
+const ALL_APP_NAMES = ["kibitz", "id", "lecture", "scribe", "arbiter", "hall", "seconds", "praxis"];
 
 const DOM_GLOBALS = [
   { name: "window", message: "Pure isomorphic package must not access DOM global 'window'." },
@@ -313,7 +313,7 @@ export default tseslint.config(
   // HARD ARCHITECTURAL BOUNDARY 4: Hybrid Services (id, lecture, hall)
   // Server code: no cross-app imports. Web code: no cross-app imports & no @suite/db.
   // ---------------------------------------------------------------------------
-  ...["id", "lecture", "hall"].flatMap((appName) => [
+  ...["id", "lecture", "hall", "praxis"].flatMap((appName) => [
     {
       name: `kibitz/boundary-hybrid-server-${appName}`,
       files: [`apps/${appName}/**/*.{ts,tsx,js,jsx,mjs,cjs}`],

@@ -12,6 +12,7 @@ const KNOWN_SUITE_SUBDOMAINS = new Set([
   "scribe",
   "arbiter",
   "seconds",
+  "praxis",
 ]);
 
 const DEV_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -23,11 +24,13 @@ const DEV_ALLOWED_PORTS = new Set([
   "5174",
   "5175",
   "5176",
+  "5177",
   "4001",
   "4002",
   "4003",
   "4004",
   "4005",
+  "4006",
 ]);
 
 export interface SessionJwtConfig {
