@@ -21,12 +21,8 @@ const ada: Player = {
 describe("arbiter shared domain", () => {
   it("exposes the player group keys and their display labels", () => {
     expect(PLAYER_GROUPS).toEqual(["PAWNS", "KNIGHTS", "BISHOPS", "ROOKS"]);
-    expect(PLAYER_GROUPS.map((group) => PLAYER_GROUP_LABELS[group])).toEqual([
-      "Pawns",
-      "Knights",
-      "Bishops",
-      "Rooks",
-    ]);
+    expect(Object.keys(PLAYER_GROUP_LABELS)).toEqual([...PLAYER_GROUPS]);
+    expect(PLAYER_GROUP_LABELS.PAWNS).toBe("Pawns");
     expect(DEFAULT_PLAYER_GROUP).toBe("PAWNS");
   });
 

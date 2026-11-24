@@ -1,10 +1,13 @@
+import { resolveAuthConfig, type SessionJwtConfig } from "@suite/auth-core";
 import {
-  extractSessionToken,
-  isAllowedSuiteOrigin,
-  resolveAuthConfig,
-  verifySessionToken,
-  type SessionJwtConfig,
-} from "@suite/auth-core";
+  clientIp,
+  createWindowRateLimiter,
+  rateLimitMiddleware,
+  requestBodyLimit,
+  resolveSessionUser,
+  suiteHttp,
+  tooManyRequests,
+} from "@suite/server-kit";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
@@ -54,7 +57,15 @@ const PlayerInputSchema = z.object({
 export interface CreateArbiterAppOptions {
   repository?: ArbiterRepository;
   authConfig?: SessionJwtConfig;
+  rateLimits?: { enabled?: boolean; now?: () => number };
+  trustProxy?: boolean;
 }
+
+const WRITE_METHODS: Record<string, true> = {
+  POST: true,
+  PATCH: true,
+  DELETE: true,
+};
 
 /** Per-club capability of the signed-in viewer, or `null` when they may not read the club. */
 function resolveAccess(viewer: Viewer, club: ClubData): ClubAccess | null {
@@ -75,35 +86,35 @@ type ClubAuthorization =
 export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
   const repository = options.repository ?? new InMemoryArbiterRepository();
   const authConfig = options.authConfig ?? resolveAuthConfig(process.env);
+  const trustProxy = options.trustProxy ?? process.env["TRUST_PROXY"] === "true";
+  const rateLimitsEnabled = options.rateLimits?.enabled ?? true;
   const app = new Hono();
 
-  // Strict cross-suite CORS & CSRF Origin check (writes require a trusted suite origin).
-  app.use("*", async (c, next) => {
-    const origin = c.req.header("origin");
-    const allowedOrigin = origin && isAllowedSuiteOrigin(origin, authConfig) ? origin : null;
-
-    if (allowedOrigin) {
-      c.header("Access-Control-Allow-Origin", allowedOrigin);
-      c.header("Access-Control-Allow-Credentials", "true");
-      c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      c.header("Vary", "Origin");
-    }
-
-    if (c.req.method === "OPTIONS") {
-      return c.body(null, allowedOrigin ? 204 : 403);
-    }
-
-    if (
-      origin &&
-      !allowedOrigin &&
-      (c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "DELETE")
-    ) {
-      return c.json({ error: "Origin not allowed." }, 403);
-    }
-
-    await next();
+  const globalLimiter = createWindowRateLimiter({
+    windowMs: 60_000,
+    max: 300,
+    now: options.rateLimits?.now,
   });
+  const writeLimiter = createWindowRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    now: options.rateLimits?.now,
+  });
+
+  app.use(
+    "*",
+    suiteHttp({
+      authConfig,
+      methods: "GET, POST, PATCH, DELETE, OPTIONS",
+      secure: process.env.NODE_ENV === "production",
+    }),
+  );
+  if (rateLimitsEnabled) {
+    app.use(
+      "*",
+      rateLimitMiddleware(globalLimiter, (c) => clientIp(c, { trustProxy })),
+    );
+  }
 
   app.use("/api/*", async (c, next) => {
     await next();
@@ -111,19 +122,31 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
   });
 
   async function authenticateRequest(c: Context): Promise<Viewer | null> {
-    const token = extractSessionToken({
-      authorization: c.req.header("authorization"),
-      cookie: c.req.header("cookie"),
+    const session = await resolveSessionUser(
+      {
+        authorization: c.req.header("authorization"),
+        cookie: c.req.header("cookie"),
+      },
+      authConfig,
+      (userId) => repository.findUserById(userId),
+    );
+    if (!session) return null;
+    return { sub: session.sub, handle: session.handle, role: session.role };
+  }
+
+  if (rateLimitsEnabled) {
+    app.use("/api/*", async (c, next) => {
+      if (WRITE_METHODS[c.req.method] === true) {
+        const viewer = await authenticateRequest(c);
+        if (viewer) {
+          const decision = writeLimiter.consume(viewer.sub);
+          if (!decision.allowed) {
+            return tooManyRequests(c, decision.retryAfterSeconds);
+          }
+        }
+      }
+      await next();
     });
-    if (!token) return null;
-
-    const verified = await verifySessionToken(token, authConfig);
-    if (!verified.valid || !verified.payload) return null;
-
-    const dbUser = await repository.findUserById(verified.payload.sub);
-    if (!dbUser) return null;
-
-    return { sub: dbUser.id, handle: dbUser.handle, role: dbUser.role };
   }
 
   async function authorizeClub(viewer: Viewer, clubId: string): Promise<ClubAuthorization> {
@@ -164,7 +187,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     return c.json({ viewer, clubs });
   });
 
-  app.post("/api/clubs", async (c) => {
+  app.post("/api/clubs", requestBodyLimit(), async (c) => {
     const viewer = await authenticateRequest(c);
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
     if (viewer.role !== "admin") return c.json({ error: ADMIN_ONLY }, 403);
@@ -184,7 +207,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     return c.json({ club: withAccess(club, "admin") }, 201);
   });
 
-  app.patch("/api/clubs/:clubId", async (c) => {
+  app.patch("/api/clubs/:clubId", requestBodyLimit(), async (c) => {
     const viewer = await authenticateRequest(c);
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
     if (viewer.role !== "admin") return c.json({ error: ADMIN_ONLY }, 403);
@@ -219,7 +242,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     return c.json({ ok: true });
   });
 
-  app.post("/api/clubs/:clubId/assistants", async (c) => {
+  app.post("/api/clubs/:clubId/assistants", requestBodyLimit(), async (c) => {
     const viewer = await authenticateRequest(c);
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
     if (viewer.role !== "admin") return c.json({ error: ADMIN_ONLY }, 403);
@@ -264,7 +287,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     return c.json({ club: withAccess(updated, "admin") });
   });
 
-  app.post("/api/clubs/:clubId/players", async (c) => {
+  app.post("/api/clubs/:clubId/players", requestBodyLimit(), async (c) => {
     const viewer = await authenticateRequest(c);
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
 
@@ -285,7 +308,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     return c.json({ player }, 201);
   });
 
-  app.patch("/api/clubs/:clubId/players/:playerId", async (c) => {
+  app.patch("/api/clubs/:clubId/players/:playerId", requestBodyLimit(), async (c) => {
     const viewer = await authenticateRequest(c);
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
 

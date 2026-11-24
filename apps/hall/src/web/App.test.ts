@@ -11,6 +11,7 @@ const USER: KibitzSessionUser = {
   handle: "coach_alice",
   role: "coach",
   programIds: [],
+  ver: 0,
   iat: 1_700_000_000,
   exp: 1_900_000_000,
 };

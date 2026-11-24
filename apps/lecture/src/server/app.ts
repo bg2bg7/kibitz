@@ -3,22 +3,30 @@ import {
   buildClearSessionCookieHeader,
   canStudentReadStudy,
   computeEffectiveStudentAccess,
-  extractSessionToken,
-  isAllowedSuiteOrigin,
   normalizeHandle,
   resolveAuthConfig,
-  verifySessionToken,
   type EffectiveStudentAccess,
   type SessionJwtConfig,
   type SessionPayload,
   type UserRole,
 } from "@suite/auth-core";
 import { PGNA_MIME_TYPE, validatePgnaZip } from "@suite/pgna";
-import { Hono, type Context } from "hono";
+import {
+  clientIp,
+  createWindowRateLimiter,
+  rateLimitMiddleware,
+  requestBodyLimit,
+  resolveSessionUser,
+  suiteHttp,
+  tooManyRequests,
+  type WindowRateLimiter,
+} from "@suite/server-kit";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { InMemoryPgnaObjectStore, type PgnaObjectStore } from "./objectStore.js";
 import {
   InMemoryStudyRepository,
+  type AccountProfile,
   type StudyRecord,
   type StudyRepository,
   type StudyVisibility,
@@ -32,6 +40,9 @@ import {
 } from "./tags.js";
 
 const MAX_PGNA_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const MAX_STUDIES_SERVED = 500;
 
 const StudyVisibilitySchema = z.enum([
   "public_moderated",
@@ -45,6 +56,10 @@ const UpdateStudyBodySchema = z.object({
   description: z.string().max(4000).optional(),
   tags: z.array(z.string()).optional(),
   visibility: StudyVisibilitySchema.optional(),
+});
+
+const ModerationBodySchema = z.object({
+  status: z.enum(["approved", "rejected"]),
 });
 
 export interface StudyDto {
@@ -65,10 +80,19 @@ export interface CreateLectureAppOptions {
   authConfig?: SessionJwtConfig;
   repository?: StudyRepository;
   objectStore?: PgnaObjectStore;
+  maxUploadBytes?: number;
+  rateLimits?: { enabled?: boolean; now?: () => number };
+  trustProxy?: boolean;
 }
+
+type LectureEnv = { Variables: { lectureOwnerAccount: AccountProfile } };
 
 function canPublishRole(role: UserRole): boolean {
   return role === "coach" || role === "moderator" || role === "admin";
+}
+
+function isPrivilegedRole(role: UserRole): boolean {
+  return role === "moderator" || role === "admin";
 }
 
 function toStudyDto(record: StudyRecord): StudyDto {
@@ -125,41 +149,47 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
   const authConfig = options.authConfig ?? resolveAuthConfig(process.env);
   const repository = options.repository ?? new InMemoryStudyRepository();
   const objectStore = options.objectStore ?? new InMemoryPgnaObjectStore();
-  const app = new Hono();
+  const maxUploadBytes = options.maxUploadBytes ?? MAX_PGNA_UPLOAD_BYTES;
+  const trustProxy = options.trustProxy ?? process.env["TRUST_PROXY"] === "true";
+  const rateLimitsEnabled = options.rateLimits?.enabled ?? true;
+  const now = options.rateLimits?.now;
+  const app = new Hono<LectureEnv>();
 
-  app.use("*", async (c, next) => {
-    const origin = c.req.header("origin");
-    const allowedOrigin = origin && isAllowedSuiteOrigin(origin, authConfig) ? origin : null;
-    if (allowedOrigin) {
-      c.header("Access-Control-Allow-Origin", allowedOrigin);
-      c.header("Access-Control-Allow-Credentials", "true");
-      c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      c.header("Vary", "Origin");
-    }
-    if (c.req.method === "OPTIONS") {
-      return c.body(null, allowedOrigin ? 204 : 403);
-    }
-    if (
-      origin &&
-      !allowedOrigin &&
-      (c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "DELETE")
-    ) {
-      return c.json({ error: "Origin not allowed." }, 403);
-    }
-    await next();
-  });
+  const globalLimiter = createWindowRateLimiter({ windowMs: MINUTE_MS, max: 300, now });
+  const publishLimiter = createWindowRateLimiter({ windowMs: HOUR_MS, max: 12, now });
 
-  async function authenticateOptional(c: Context): Promise<SessionPayload | null> {
-    const token = extractSessionToken({
-      authorization: c.req.header("authorization"),
-      cookie: c.req.header("cookie"),
-    });
-    if (!token) {
+  app.use(
+    "*",
+    suiteHttp({
+      authConfig,
+      methods: "GET, POST, PATCH, DELETE, OPTIONS",
+      secure: process.env.NODE_ENV === "production",
+    }),
+  );
+  if (rateLimitsEnabled) {
+    app.use(
+      "*",
+      rateLimitMiddleware(globalLimiter, (c) => clientIp(c, { trustProxy })),
+    );
+  }
+
+  function enforce(limiter: WindowRateLimiter, key: string, c: Context): Response | null {
+    if (!rateLimitsEnabled) {
       return null;
     }
-    const verified = await verifySessionToken(token, authConfig);
-    return verified.valid ? verified.payload : null;
+    const decision = limiter.consume(key);
+    return decision.allowed ? null : tooManyRequests(c, decision.retryAfterSeconds);
+  }
+
+  async function authenticateOptional(c: Context): Promise<SessionPayload | null> {
+    return resolveSessionUser(
+      {
+        authorization: c.req.header("authorization"),
+        cookie: c.req.header("cookie"),
+      },
+      authConfig,
+      (userId) => repository.findAccountById(userId),
+    );
   }
 
   async function resolveEffectiveAccess(
@@ -169,6 +199,41 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
     const ctx = await repository.getViewerAccessContext(viewer.sub);
     return computeEffectiveStudentAccess(viewer.sub, ctx.coachLinks, ctx.programMemberships);
   }
+
+  const requirePublisher: MiddlewareHandler<LectureEnv> = async (c, next) => {
+    const session = await authenticateOptional(c);
+    if (!session) {
+      if (c.req.header("cookie")) {
+        c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+      }
+      return c.json({ error: "Sign in with Kibitz ID to publish a .pgna lecture." }, 401);
+    }
+
+    const ownerAccount = await repository.findAccountById(session.sub);
+    if (!ownerAccount) {
+      c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+      return c.json(
+        {
+          error:
+            "Your Kibitz ID session is no longer valid (account not found). Please sign in again.",
+        },
+        401,
+      );
+    }
+
+    if (!canPublishRole(ownerAccount.role)) {
+      return c.json(
+        { error: "Only coach, moderator, or admin accounts may publish .pgna studies." },
+        403,
+      );
+    }
+
+    const limited = enforce(publishLimiter, session.sub, c);
+    if (limited) return limited;
+
+    c.set("lectureOwnerAccount", ownerAccount);
+    await next();
+  };
 
   app.get("/health", (c) =>
     c.json({
@@ -211,22 +276,15 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
   });
 
   app.get("/api/assignments", async (c) => {
-    const token = extractSessionToken({
-      authorization: c.req.header("authorization"),
-      cookie: c.req.header("cookie"),
-    });
-    if (!token) {
+    const session = await authenticateOptional(c);
+    if (!session) {
       return c.json({ error: "Authentication required for coach assignments." }, 401);
-    }
-    const verified = await verifySessionToken(token, authConfig);
-    if (!verified.valid || !verified.payload) {
-      return c.json({ error: "Invalid or expired Kibitz ID session." }, 401);
     }
     return c.json({
       viewer: {
-        sub: verified.payload.sub,
-        handle: verified.payload.handle,
-        role: verified.payload.role,
+        sub: session.sub,
+        handle: session.handle,
+        role: session.role,
       },
       items: [],
       interactionPolicy: "emoji_only",
@@ -237,161 +295,168 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
    * Publishes a validated PGNA v1.0 archive from Scribe with user-chosen tags.
    * Requires an authenticated coach, moderator, or admin Kibitz ID session.
    */
-  app.post("/api/studies", async (c) => {
-    const session = await authenticateOptional(c);
-    if (!session) {
-      return c.json({ error: "Sign in with Kibitz ID to publish a .pgna lecture." }, 401);
-    }
+  app.post(
+    "/api/studies",
+    requirePublisher,
+    requestBodyLimit(maxUploadBytes + 2 * 1024 * 1024),
+    async (c) => {
+      const ownerAccount = c.get("lectureOwnerAccount");
 
-    const ownerAccount = await repository.findAccountById(session.sub);
-    if (!ownerAccount) {
-      c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
-      return c.json(
-        {
-          error:
-            "Your Kibitz ID session is no longer valid (account not found). Please sign in again.",
-        },
-        401,
-      );
-    }
+      let formData: FormData;
+      try {
+        formData = await c.req.formData();
+      } catch {
+        return c.json({ error: "Expected multipart/form-data upload with a .pgna file." }, 400);
+      }
 
-    if (!canPublishRole(ownerAccount.role)) {
-      return c.json(
-        { error: "Only coach, moderator, or admin accounts may publish .pgna studies." },
-        403,
-      );
-    }
+      const fileEntry = formData.get("file");
+      if (!fileEntry || typeof fileEntry === "string") {
+        return c.json({ error: 'Missing required "file" field containing a .pgna archive.' }, 400);
+      }
 
-    let formData: FormData;
-    try {
-      formData = await c.req.formData();
-    } catch {
-      return c.json({ error: "Expected multipart/form-data upload with a .pgna file." }, 400);
-    }
-
-    const fileEntry = formData.get("file");
-    if (!fileEntry || typeof fileEntry === "string") {
-      return c.json({ error: 'Missing required "file" field containing a .pgna archive.' }, 400);
-    }
-
-    if (fileEntry.size === 0) {
-      return c.json({ error: "Uploaded .pgna archive is empty." }, 400);
-    }
-    if (fileEntry.size > MAX_PGNA_UPLOAD_BYTES) {
-      return c.json({ error: "Uploaded .pgna archive exceeds the 50 MB limit." }, 413);
-    }
-
-    const bytes = new Uint8Array(await fileEntry.arrayBuffer());
-    const validation = await validatePgnaZip(bytes);
-    if (!validation.valid) {
-      const firstError = validation.diagnostics.find((d) => d.severity === "error");
-      return c.json(
-        {
-          error: `Invalid PGNA v1.0 archive: ${firstError?.code ?? "INVALID"} — ${firstError?.message ?? "validation failed"}`,
-          diagnostics: validation.diagnostics,
-        },
-        400,
-      );
-    }
-
-    const rawTitle = String(formData.get("title") ?? "").trim();
-    const title = (rawTitle || "Untitled PGNA Study").slice(0, 200);
-    const description = String(formData.get("description") ?? "").slice(0, 4000);
-
-    const rawVisibility = String(formData.get("visibility") ?? "public_moderated").trim();
-    const parsedVisibility = StudyVisibilitySchema.safeParse(rawVisibility || "public_moderated");
-    if (!parsedVisibility.success) {
-      return c.json({ error: `Unsupported visibility "${rawVisibility}".` }, 400);
-    }
-    const visibility = parsedVisibility.data;
-
-    const rawProgramId = formData.get("programId");
-    const programId =
-      typeof rawProgramId === "string" && rawProgramId.trim() ? rawProgramId.trim() : null;
-
-    const rawTags = parseRawTagsField(formData.get("tags"));
-    const normalizedTags = normalizeStudyTags(rawTags);
-    if (normalizedTags.invalid.length > 0) {
-      return c.json(
-        {
-          error: `Invalid tag(s): ${normalizedTags.invalid.join(", ")}. Tags must be 1–32 characters using letters, numbers, spaces, hyphens, or underscores.`,
-        },
-        400,
-      );
-    }
-
-    // NOTE: Public studies are auto-approved for now so authors can browse and view them
-    // immediately without login. Once the moderator queue UI lands, flip this to "pending".
-    const moderationStatus = visibility === "public_moderated" ? "approved" : "pending";
-
-    const studyId = randomUUID();
-    const objectKey = `studies/${ownerAccount.id}/${studyId}.pgna`;
-
-    try {
-      await objectStore.put(objectKey, bytes, PGNA_MIME_TYPE);
-    } catch (err) {
-      return c.json(
-        {
-          error: `Failed to persist .pgna archive to object storage: ${err instanceof Error ? err.message : String(err)}`,
-        },
-        502,
-      );
-    }
-
-    try {
-      const created = await repository.createStudy({
-        id: studyId,
-        ownerUserId: ownerAccount.id,
-        ownerHandle: ownerAccount.handle,
-        ownerRole: ownerAccount.role,
-        programId,
-        title,
-        description,
-        tags: normalizedTags.tags,
-        pgnaObjectKey: objectKey,
-        visibility,
-        moderationStatus,
-      });
-
-      const dto = toStudyDto(created);
-      return c.json(
-        {
-          id: dto.id,
-          studyId: dto.id,
-          study: dto,
-        },
-        201,
-      );
-    } catch (err) {
-      await objectStore.delete(objectKey).catch(() => undefined);
-      console.error("[lecture] failed to save study metadata:", err);
-      const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
-      const pgCode =
-        typeof cause === "object" && cause !== null && "code" in cause
-          ? (cause as { code?: unknown }).code
-          : undefined;
-      if (pgCode === "23503") {
-        c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+      if (fileEntry.size === 0) {
+        return c.json({ error: "Uploaded .pgna archive is empty." }, 400);
+      }
+      if (fileEntry.size > maxUploadBytes) {
+        const limitLabel =
+          maxUploadBytes >= 1024 * 1024
+            ? `${Math.floor(maxUploadBytes / (1024 * 1024))} MB`
+            : `${maxUploadBytes} bytes`;
         return c.json(
-          {
-            error:
-              "Your Kibitz ID session is no longer valid (account not found). Please sign in again.",
-          },
-          401,
+          { error: `Uploaded .pgna archive exceeds the ${limitLabel} limit.` },
+          413,
         );
       }
-      const causeMsg =
-        cause instanceof Error && cause.message
-          ? ` (${cause.message})`
-          : "";
-      return c.json(
-        {
-          error: `Failed to save study metadata: ${err instanceof Error ? err.message : String(err)}${causeMsg}`,
-        },
-        500,
-      );
-    }
-  });
+
+      const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+      const validation = await validatePgnaZip(bytes);
+      if (!validation.valid) {
+        const firstError = validation.diagnostics.find((d) => d.severity === "error");
+        return c.json(
+          {
+            error: `Invalid PGNA v1.0 archive: ${firstError?.code ?? "INVALID"} — ${firstError?.message ?? "validation failed"}`,
+            diagnostics: validation.diagnostics,
+          },
+          400,
+        );
+      }
+
+      const rawTitle = String(formData.get("title") ?? "").trim();
+      const title = (rawTitle || "Untitled PGNA Study").slice(0, 200);
+      const description = String(formData.get("description") ?? "").slice(0, 4000);
+
+      const rawVisibility = String(formData.get("visibility") ?? "public_moderated").trim();
+      const parsedVisibility = StudyVisibilitySchema.safeParse(rawVisibility || "public_moderated");
+      if (!parsedVisibility.success) {
+        return c.json({ error: `Unsupported visibility "${rawVisibility}".` }, 400);
+      }
+      const visibility = parsedVisibility.data;
+
+      const rawProgramId = formData.get("programId");
+      const rawProgramIdText =
+        typeof rawProgramId === "string" && rawProgramId.trim() ? rawProgramId.trim() : null;
+      let programId: string | null = null;
+      if (rawProgramIdText) {
+        const parsedProgramId = z.string().uuid().safeParse(rawProgramIdText);
+        if (!parsedProgramId.success) {
+          return c.json({ error: "programId must be a UUID." }, 400);
+        }
+        programId = parsedProgramId.data;
+        if (!(await repository.programExists(programId))) {
+          return c.json({ error: "Unknown program." }, 400);
+        }
+        if (ownerAccount.role !== "admin") {
+          const access = await repository.getViewerAccessContext(ownerAccount.id);
+          const isMember = access.programMemberships.some(
+            (membership) => membership.programId === programId,
+          );
+          if (!isMember) {
+            return c.json(
+              { error: "Only admins can publish to programs they do not belong to." },
+              403,
+            );
+          }
+        }
+      }
+
+      if (visibility === "program" && !programId) {
+        return c.json({ error: "Program visibility requires a programId." }, 400);
+      }
+
+      const rawTags = parseRawTagsField(formData.get("tags"));
+      const normalizedTags = normalizeStudyTags(rawTags);
+      if (normalizedTags.invalid.length > 0) {
+        return c.json(
+          {
+            error: `Invalid tag(s): ${normalizedTags.invalid.join(", ")}. Tags must be 1–32 characters using letters, numbers, spaces, hyphens, or underscores.`,
+          },
+          400,
+        );
+      }
+
+      // Public uploads from ordinary coaches start in the moderator queue. Moderators and admins
+      // publish directly. Non-public studies are always pending until explicitly moderated.
+      const moderationStatus =
+        visibility === "public_moderated" && isPrivilegedRole(ownerAccount.role)
+          ? "approved"
+          : "pending";
+
+      const studyId = randomUUID();
+      const objectKey = `studies/${ownerAccount.id}/${studyId}.pgna`;
+
+      try {
+        await objectStore.put(objectKey, bytes, PGNA_MIME_TYPE);
+      } catch (err) {
+        console.error("[lecture] failed to persist .pgna archive:", err);
+        return c.json({ error: "Failed to persist .pgna archive." }, 502);
+      }
+
+      try {
+        const created = await repository.createStudy({
+          id: studyId,
+          ownerUserId: ownerAccount.id,
+          ownerHandle: ownerAccount.handle,
+          ownerRole: ownerAccount.role,
+          programId,
+          title,
+          description,
+          tags: normalizedTags.tags,
+          pgnaObjectKey: objectKey,
+          visibility,
+          moderationStatus,
+        });
+
+        const dto = toStudyDto(created);
+        return c.json(
+          {
+            id: dto.id,
+            studyId: dto.id,
+            study: dto,
+          },
+          201,
+        );
+      } catch (err) {
+        await objectStore.delete(objectKey).catch(() => undefined);
+        console.error("[lecture] failed to save study metadata:", err);
+        const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+        const pgCode =
+          typeof cause === "object" && cause !== null && "code" in cause
+            ? (cause as { code?: unknown }).code
+            : undefined;
+        if (pgCode === "23503") {
+          c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+          return c.json(
+            {
+              error:
+                "Your Kibitz ID session is no longer valid (account not found). Please sign in again.",
+            },
+            401,
+          );
+        }
+        return c.json({ error: "Failed to save study metadata." }, 500);
+      }
+    },
+  );
 
   /**
    * Lists studies visible to the caller (no login required for public approved studies).
@@ -401,10 +466,11 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
     const viewer = await authenticateOptional(c);
     const effectiveAccess = await resolveEffectiveAccess(viewer);
 
-    const allStudies = await repository.listAllStudies();
-    const visible = allStudies.filter((study) =>
-      canViewerReadStudy(study, viewer, effectiveAccess),
-    );
+    const rows = await repository.listAllStudies(MAX_STUDIES_SERVED + 1);
+    const truncated = rows.length > MAX_STUDIES_SERVED;
+    const visible = rows
+      .slice(0, MAX_STUDIES_SERVED)
+      .filter((study) => canViewerReadStudy(study, viewer, effectiveAccess));
 
     const tagCounts = collectTagCounts(visible);
 
@@ -465,6 +531,7 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
       studies: filtered.map(toStudyDto),
       tags: tagCounts,
       authors,
+      truncated,
     });
   });
 
@@ -576,7 +643,7 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
   /**
    * Updates study metadata/tags/visibility (owner or admin only).
    */
-  app.patch("/api/studies/:id", async (c) => {
+  app.patch("/api/studies/:id", requestBodyLimit(), async (c) => {
     const session = await authenticateOptional(c);
     if (!session) {
       return c.json({ error: "Authentication required." }, 401);
@@ -587,7 +654,13 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
     if (!existing) {
       return c.json({ error: "Study not found." }, 404);
     }
-    if (existing.ownerUserId !== session.sub && session.role !== "admin") {
+
+    const actor = await repository.findAccountById(session.sub);
+    if (!actor) {
+      c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+      return c.json({ error: "Authentication required." }, 401);
+    }
+    if (existing.ownerUserId !== actor.id && actor.role !== "admin") {
       return c.json({ error: "Only the study owner or an admin may update this study." }, 403);
     }
 
@@ -612,7 +685,11 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
 
     const nextVisibility = parsed.data.visibility;
     const nextModeration =
-      nextVisibility === "public_moderated" ? "approved" : undefined;
+      nextVisibility === "public_moderated"
+        ? isPrivilegedRole(actor.role)
+          ? "approved"
+          : "pending"
+        : undefined;
 
     const updated = await repository.updateStudy(studyId, {
       ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
@@ -622,6 +699,48 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
       ...(nextModeration !== undefined ? { moderationStatus: nextModeration } : {}),
     });
 
+    if (!updated) {
+      return c.json({ error: "Study not found." }, 404);
+    }
+
+    return c.json({ study: toStudyDto(updated) });
+  });
+
+  /**
+   * Moderates a public study (moderator/admin only). Only `public_moderated` studies are eligible.
+   */
+  app.patch("/api/studies/:id/moderation", requestBodyLimit(), async (c) => {
+    const session = await authenticateOptional(c);
+    if (!session) {
+      return c.json({ error: "Authentication required." }, 401);
+    }
+
+    const actor = await repository.findAccountById(session.sub);
+    if (!actor) {
+      c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
+      return c.json({ error: "Authentication required." }, 401);
+    }
+    if (!isPrivilegedRole(actor.role)) {
+      return c.json({ error: "Only moderators and admins can moderate studies." }, 403);
+    }
+
+    const studyId = c.req.param("id");
+    const existing = await repository.getStudyById(studyId);
+    if (!existing) {
+      return c.json({ error: "Study not found." }, 404);
+    }
+    if (existing.visibility !== "public_moderated") {
+      return c.json({ error: "Only public moderated studies can be moderated." }, 400);
+    }
+
+    const parsed = ModerationBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Moderation status must be "approved" or "rejected".' }, 400);
+    }
+
+    const updated = await repository.updateStudy(studyId, {
+      moderationStatus: parsed.data.status,
+    });
     if (!updated) {
       return c.json({ error: "Study not found." }, 404);
     }

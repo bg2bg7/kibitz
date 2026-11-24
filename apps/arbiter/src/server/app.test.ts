@@ -47,7 +47,11 @@ function setup() {
   const coachAmy = repository.seedUser({ handle: "coach_amy", role: "coach" });
   const modMary = repository.seedUser({ handle: "mod_mary", role: "moderator" });
   const studentSam = repository.seedUser({ handle: "student_sam", role: "student" });
-  const app = createArbiterApp({ repository, authConfig: TEST_AUTH_CONFIG });
+  const app = createArbiterApp({
+    repository,
+    authConfig: TEST_AUTH_CONFIG,
+    rateLimits: { enabled: false },
+  });
   return { app, repository, admin, coachAlice, coachBob, coachAmy, modMary, studentSam };
 }
 
@@ -68,7 +72,7 @@ async function call(
   const headers: Record<string, string> = {};
   if (options.user) headers["cookie"] = await cookieFor(options.user);
   if (options.body !== undefined) headers["content-type"] = "application/json";
-  if (options.origin) headers["origin"] = options.origin;
+  headers["origin"] = options.origin ?? "http://localhost:5175";
 
   return app.request(path, {
     method,
@@ -359,5 +363,53 @@ describe("@suite/arbiter server", () => {
     });
     expect(rejected.status).toBe(403);
     expect(((await rejected.json()) as ErrorBody).error).toBe("Origin not allowed.");
+  });
+
+  it("rejects stale tokenVersion sessions", async () => {
+    const { app, coachAlice } = setup();
+    coachAlice.tokenVersion = 1;
+
+    const response = await call(app, "GET", "/api/clubs", { user: coachAlice });
+    expect(response.status).toBe(401);
+  });
+
+  it("blocks a coach from writing to another coach's club", async () => {
+    const { app, admin, coachBob } = setup();
+    const club = await createAlpha(app, admin);
+
+    const created = await call(app, "POST", `/api/clubs/${club.id}/players`, {
+      user: coachBob,
+      body: PLAYER_INPUT,
+    });
+    expect(created.status).toBe(403);
+    expect(((await created.json()) as ErrorBody).error).toBe("You do not have access to this club.");
+
+    const player = (await (
+      await call(app, "POST", `/api/clubs/${club.id}/players`, {
+        user: admin,
+        body: PLAYER_INPUT,
+      })
+    ).json()) as PlayerBody;
+
+    const patched = await call(app, "PATCH", `/api/clubs/${club.id}/players/${player.player.id}`, {
+      user: coachBob,
+      body: PLAYER_INPUT,
+    });
+    expect(patched.status).toBe(403);
+
+    const deleted = await call(app, "DELETE", `/api/clubs/${club.id}/players/${player.player.id}`, {
+      user: coachBob,
+    });
+    expect(deleted.status).toBe(403);
+  });
+
+  it("rejects oversized JSON write bodies with 413", async () => {
+    const { app, admin } = setup();
+    const response = await call(app, "POST", "/api/clubs", {
+      user: admin,
+      body: { name: "x".repeat(20 * 1024), coachHandle: "coach_alice" },
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "Request body too large." });
   });
 });

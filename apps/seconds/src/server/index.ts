@@ -44,7 +44,8 @@ const port = Number(process.env["SECONDS_SERVER_PORT"] ?? 4004);
 const authConfig = resolveAuthConfig(process.env);
 const repository = await bootstrapRepository();
 const app = createSecondsApp({ authConfig, repository });
+const hostname = process.env["SERVER_HOST"]?.trim() || "127.0.0.1";
 
-serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`[seconds] listening on http://localhost:${info.port}`);
+serve({ fetch: app.fetch, port, hostname }, (info) => {
+  console.log(`[seconds] listening on http://${hostname}:${info.port}`);
 });

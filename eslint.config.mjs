@@ -57,9 +57,9 @@ function crossAppPatternsFor(appName) {
   };
 }
 
-const NO_DB_IN_WEB_PATTERN = {
-  group: ["@suite/db", "@suite/db/*"],
-  message: "Frontend web bundles (src/web/**) must never import @suite/db directly.",
+const SERVER_ONLY_IN_WEB_PATTERN = {
+  group: ["@suite/db", "@suite/db/*", "@suite/server-kit", "@suite/server-kit/*"],
+  message: "Frontend web bundles must never import @suite/db or @suite/server-kit.",
 };
 
 export default tseslint.config(
@@ -160,6 +160,11 @@ export default tseslint.config(
               message: "apps/kibitz homepage is a static SPA and must never import @suite/db.",
             },
             {
+              group: ["@suite/server-kit", "@suite/server-kit/*"],
+              message:
+                "apps/kibitz homepage is a static SPA and must never import @suite/server-kit.",
+            },
+            {
               group: ANALYTICS_PATTERNS,
               message: "apps/kibitz homepage must never bundle analytics or telemetry.",
             },
@@ -195,6 +200,11 @@ export default tseslint.config(
               message:
                 "Arbiter shared code is isomorphic and must never import @suite/db; only src/server/** may.",
             },
+            {
+              group: ["@suite/server-kit", "@suite/server-kit/*"],
+              message:
+                "Arbiter shared code is isomorphic and must never import @suite/server-kit; only src/server/** may.",
+            },
             crossAppPatternsFor("arbiter"),
           ],
         },
@@ -208,7 +218,7 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
-          patterns: [NO_DB_IN_WEB_PATTERN, crossAppPatternsFor("arbiter")],
+          patterns: [SERVER_ONLY_IN_WEB_PATTERN, crossAppPatternsFor("arbiter")],
         },
       ],
     },
@@ -237,7 +247,7 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
-          patterns: [NO_DB_IN_WEB_PATTERN, crossAppPatternsFor("seconds")],
+          patterns: [SERVER_ONLY_IN_WEB_PATTERN, crossAppPatternsFor("seconds")],
         },
       ],
     },
@@ -265,6 +275,10 @@ export default tseslint.config(
               group: ["@suite/db", "@suite/db/*"],
               message: "apps/scribe is a client SPA and must never import @suite/db.",
             },
+            {
+              group: ["@suite/server-kit", "@suite/server-kit/*"],
+              message: "apps/scribe is a client SPA and must never import @suite/server-kit.",
+            },
             crossAppPatternsFor("scribe"),
           ],
         },
@@ -282,6 +296,11 @@ export default tseslint.config(
             {
               group: ["@suite/db", "@suite/db/*"],
               message: "apps/scribe/src/publish must call HTTP APIs and never import @suite/db.",
+            },
+            {
+              group: ["@suite/server-kit", "@suite/server-kit/*"],
+              message:
+                "apps/scribe/src/publish must call HTTP APIs and never import @suite/server-kit.",
             },
             crossAppPatternsFor("scribe"),
           ],
@@ -315,12 +334,38 @@ export default tseslint.config(
         "no-restricted-imports": [
           "error",
           {
-            patterns: [NO_DB_IN_WEB_PATTERN, crossAppPatternsFor(appName)],
+            patterns: [SERVER_ONLY_IN_WEB_PATTERN, crossAppPatternsFor(appName)],
           },
         ],
       },
     },
   ]),
+
+  // ---------------------------------------------------------------------------
+  // HARD ARCHITECTURAL BOUNDARY 4b: UI packages are browser-only
+  // @suite/ui and @suite/board-ui must never pull server-only code.
+  // ---------------------------------------------------------------------------
+  {
+    name: "kibitz/boundary-ui-server-only",
+    files: [
+      "packages/ui/**/*.{ts,tsx,js,jsx,mjs,cjs}",
+      "packages/board-ui/**/*.{ts,tsx,js,jsx,mjs,cjs}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@suite/server-kit", "@suite/server-kit/*"],
+              message:
+                "UI packages run in the browser and must never import @suite/server-kit.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 
   // ---------------------------------------------------------------------------
   // HARD ARCHITECTURAL BOUNDARY 5: Pure Isomorphic Packages (chess-core, pgna)

@@ -27,6 +27,7 @@ const DEV_ALLOWED_PORTS = new Set([
   "4002",
   "4003",
   "4004",
+  "4005",
 ]);
 
 export interface SessionJwtConfig {
@@ -44,6 +45,7 @@ export interface SignSessionInput {
   handle: string;
   role: UserRole;
   programIds?: string[];
+  ver?: number;
 }
 
 export interface SessionVerificationResult {
@@ -155,6 +157,7 @@ export async function signSessionToken(
     handle: input.handle,
     role: input.role,
     programIds: input.programIds ?? [],
+    ver: input.ver ?? 0,
     iat: nowEpochSeconds,
     exp: nowEpochSeconds + config.ttlSeconds,
   });
@@ -270,7 +273,12 @@ export function parseSessionCookie(
     const key = rawPair.slice(0, eqIndex).trim();
     if (key === cookieName) {
       const value = rawPair.slice(eqIndex + 1).trim();
-      return value ? decodeURIComponent(value) : null;
+      if (!value) return null;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
     }
   }
   return null;
@@ -358,6 +366,16 @@ export function resolveAuthConfig(env: Record<string, string | undefined> = {}):
   if (isProd && secret.length < 32) {
     throw new Error("AUTH_JWT_SECRET must be set and at least 32 characters long in production.");
   }
+  if (isProd && secret === DEFAULT_DEV_JWT_SECRET) {
+    throw new Error("AUTH_JWT_SECRET must not use the development default in production.");
+  }
+
+  const cookieDomain = env["AUTH_COOKIE_DOMAIN"]?.trim() || "localhost";
+  if (isProd && (!cookieDomain || DEV_LOCAL_HOSTS.has(cookieDomain.toLowerCase()))) {
+    throw new Error(
+      "AUTH_COOKIE_DOMAIN must be a real registrable domain in production (not localhost or a loopback address).",
+    );
+  }
 
   const parsedTtl = Number(env["AUTH_SESSION_TTL_SECONDS"] ?? DEFAULT_SESSION_TTL_SECONDS);
   const ttlSeconds =
@@ -375,7 +393,7 @@ export function resolveAuthConfig(env: Record<string, string | undefined> = {}):
     issuer: env["AUTH_JWT_ISSUER"]?.trim() || "id.kibitz.local",
     audience: env["AUTH_JWT_AUDIENCE"]?.trim() || "kibitz-suite",
     ttlSeconds,
-    cookieDomain: env["AUTH_COOKIE_DOMAIN"]?.trim() || "localhost",
+    cookieDomain,
     secureCookie: isProd || env["AUTH_COOKIE_SECURE"] === "true",
     allowedOrigins,
   };
@@ -425,10 +443,6 @@ export function isAllowedSuiteOrigin(
 
   if (parsed.protocol !== "https:") {
     return false;
-  }
-
-  if (host === rootDomain) {
-    return true;
   }
 
   if (host.endsWith(`.${rootDomain}`)) {

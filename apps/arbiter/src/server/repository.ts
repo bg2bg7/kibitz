@@ -19,6 +19,7 @@ export interface UserRecord {
   id: string;
   handle: string;
   role: UserRole;
+  tokenVersion: number;
 }
 
 /** A club without the per-viewer `access` field, which the HTTP layer attaches. */
@@ -92,7 +93,12 @@ export class PostgresArbiterRepository implements ArbiterRepository {
 
   async findUserById(userId: string): Promise<UserRecord | null> {
     const rows = await this.db
-      .select({ id: users.id, handle: users.handle, role: users.role })
+      .select({
+        id: users.id,
+        handle: users.handle,
+        role: users.role,
+        tokenVersion: users.tokenVersion,
+      })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
@@ -103,7 +109,12 @@ export class PostgresArbiterRepository implements ArbiterRepository {
     const normalized = handle.trim().toLowerCase();
     if (!normalized) return null;
     const rows = await this.db
-      .select({ id: users.id, handle: users.handle, role: users.role })
+      .select({
+        id: users.id,
+        handle: users.handle,
+        role: users.role,
+        tokenVersion: users.tokenVersion,
+      })
       .from(users)
       .where(sql`lower(${users.handle}) = ${normalized}`)
       .limit(1);
@@ -359,8 +370,18 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
   private readonly assistantRows = new Map<string, MemoryAssistant>();
   private readonly playerRows = new Map<string, MemoryPlayer>();
 
-  seedUser(input: { handle: string; role: UserRole }): UserRecord {
-    const record: UserRecord = { id: randomUUID(), handle: input.handle, role: input.role };
+  seedUser(input: {
+    id?: string;
+    handle: string;
+    role: UserRole;
+    tokenVersion?: number;
+  }): UserRecord {
+    const record: UserRecord = {
+      id: input.id ?? randomUUID(),
+      handle: input.handle,
+      role: input.role,
+      tokenVersion: input.tokenVersion ?? 0,
+    };
     this.users.set(record.id, record);
     return record;
   }

@@ -39,6 +39,7 @@ export interface StudiesListResponse {
   studies: LectureStudy[];
   tags: TagCount[];
   authors: AuthorSummary[];
+  truncated: boolean;
 }
 
 export interface AccountLectureResponse {

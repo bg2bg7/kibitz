@@ -3,21 +3,40 @@ import {
   OPAQUE_LINK_INTENT_RESPONSE,
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
-  extractSessionToken,
   hashPassword,
-  isAllowedSuiteOrigin,
+  normalizeHandle,
   resolveAuthConfig,
   signSessionToken,
   verifyPassword,
-  verifySessionToken,
   type SessionJwtConfig,
   type SessionPayload,
 } from "@suite/auth-core";
+import {
+  clientIp,
+  createWindowRateLimiter,
+  rateLimitMiddleware,
+  requestBodyLimit,
+  resolveSessionUser,
+  suiteHttp,
+  tooManyRequests,
+  type WindowRateLimiter,
+} from "@suite/server-kit";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { InMemoryIdentityRepository, type IdentityRepository } from "./repository.js";
 
 const HANDLE_REGEX = /^[a-zA-Z0-9_-]{2,32}$/;
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const FIFTEEN_MINUTES_MS = 15 * MINUTE_MS;
+
+/**
+ * Fixed bcrypt cost-12 hash of a throwaway password. Login always runs one bcrypt verification so
+ * response timing never reveals whether a handle exists.
+ */
+export const DUMMY_PASSWORD_HASH =
+  "$2b$12$YfGyPFNYTAbsQ2IjsMhetOrUeTiMLNV0VzCtU9g4RMqRAiT3wIQhW";
 
 const LoginBodySchema = z.object({
   handle: z.string().trim().min(2).max(64),
@@ -51,69 +70,87 @@ export interface CreateIdAppOptions {
   repository?: IdentityRepository;
   authConfig?: SessionJwtConfig;
   bcryptCost?: number;
+  rateLimits?: { enabled?: boolean; now?: () => number };
+  trustProxy?: boolean;
+  passwordVerifier?: typeof verifyPassword;
 }
 
 export function createIdApp(options: CreateIdAppOptions = {}) {
   const repository = options.repository ?? new InMemoryIdentityRepository();
   const authConfig = options.authConfig ?? resolveAuthConfig(process.env);
   const bcryptCost = options.bcryptCost ?? BCRYPT_COST;
+  const passwordVerifier = options.passwordVerifier ?? verifyPassword;
+  const trustProxy = options.trustProxy ?? process.env["TRUST_PROXY"] === "true";
+  const rateLimitsEnabled = options.rateLimits?.enabled ?? true;
+  const now = options.rateLimits?.now;
   const app = new Hono();
 
-  // Strict cross-suite CORS & CSRF Origin check
-  app.use("*", async (c, next) => {
-    const origin = c.req.header("origin");
-    const allowedOrigin = origin && isAllowedSuiteOrigin(origin, authConfig) ? origin : null;
-
-    if (allowedOrigin) {
-      c.header("Access-Control-Allow-Origin", allowedOrigin);
-      c.header("Access-Control-Allow-Credentials", "true");
-      c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      c.header("Vary", "Origin");
-    }
-
-    if (c.req.method === "OPTIONS") {
-      return c.body(null, allowedOrigin ? 204 : 403);
-    }
-
-    if (origin && !allowedOrigin && (c.req.method === "POST" || c.req.method === "DELETE")) {
-      return c.json({ error: "Origin not allowed." }, 403);
-    }
-
-    await next();
+  const globalLimiter = createWindowRateLimiter({ windowMs: MINUTE_MS, max: 300, now });
+  const loginIpLimiter = createWindowRateLimiter({
+    windowMs: FIFTEEN_MINUTES_MS,
+    max: 20,
+    now,
   });
+  const loginAccountLimiter = createWindowRateLimiter({
+    windowMs: FIFTEEN_MINUTES_MS,
+    max: 10,
+    now,
+  });
+  const registerLimiter = createWindowRateLimiter({ windowMs: HOUR_MS, max: 20, now });
+  const inviteLimiter = createWindowRateLimiter({ windowMs: HOUR_MS, max: 60, now });
+  const linkIntentLimiter = createWindowRateLimiter({ windowMs: HOUR_MS, max: 60, now });
+
+  app.use(
+    "*",
+    suiteHttp({
+      authConfig,
+      methods: "GET, POST, DELETE, OPTIONS",
+      secure: process.env.NODE_ENV === "production",
+    }),
+  );
+  if (rateLimitsEnabled) {
+    app.use(
+      "*",
+      rateLimitMiddleware(globalLimiter, (c) => clientIp(c, { trustProxy })),
+    );
+  }
+
+  function enforce(
+    limiter: WindowRateLimiter,
+    key: string,
+    c: Context,
+  ): Response | null {
+    if (!rateLimitsEnabled) {
+      return null;
+    }
+    const decision = limiter.consume(key);
+    return decision.allowed ? null : tooManyRequests(c, decision.retryAfterSeconds);
+  }
+
+  function requestIp(c: Context): string {
+    return clientIp(c, { trustProxy });
+  }
 
   async function authenticateRequest(c: Context): Promise<SessionPayload | null> {
     const cookieHeader = c.req.header("cookie");
-    const token = extractSessionToken({
-      authorization: c.req.header("authorization"),
-      cookie: cookieHeader,
-    });
-    if (!token) {
-      return null;
-    }
-    const verified = await verifySessionToken(token, authConfig);
-    if (!verified.valid || !verified.payload) {
+    const session = await resolveSessionUser(
+      {
+        authorization: c.req.header("authorization"),
+        cookie: cookieHeader,
+      },
+      authConfig,
+      (userId) => repository.findUserById(userId),
+    );
+    if (!session) {
       if (cookieHeader) {
         c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
       }
       return null;
     }
 
-    const dbUser = await repository.findUserById(verified.payload.sub);
-    if (!dbUser) {
-      if (cookieHeader) {
-        c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
-      }
-      return null;
-    }
-
-    const programIds = await repository.getUserProgramIds(dbUser.id);
     return {
-      ...verified.payload,
-      handle: dbUser.handle,
-      role: dbUser.role,
-      programIds,
+      ...session,
+      programIds: await repository.getUserProgramIds(session.sub),
     };
   }
 
@@ -134,20 +171,29 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
     return c.json({ authenticated: true, user });
   });
 
-  app.post("/auth/login", async (c) => {
+  app.post("/auth/login", requestBodyLimit(), async (c) => {
     c.header("Cache-Control", "no-store");
     const parsed = LoginBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ error: "Handle and password are required." }, 400);
     }
 
-    const user = await repository.findUserByHandle(parsed.data.handle);
-    if (!user) {
-      return c.json({ error: "Invalid handle or password." }, 401);
-    }
+    const ipKey = requestIp(c);
+    const ipLimited = enforce(loginIpLimiter, ipKey, c);
+    if (ipLimited) return ipLimited;
+    const accountLimited = enforce(
+      loginAccountLimiter,
+      `${ipKey}:${normalizeHandle(parsed.data.handle)}`,
+      c,
+    );
+    if (accountLimited) return accountLimited;
 
-    const passwordOk = await verifyPassword(parsed.data.password, user.passwordHash);
-    if (!passwordOk) {
+    const user = await repository.findUserByHandle(parsed.data.handle);
+    const passwordOk = await passwordVerifier(
+      parsed.data.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !passwordOk) {
       return c.json({ error: "Invalid handle or password." }, 401);
     }
 
@@ -158,6 +204,7 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
         handle: user.handle,
         role: user.role,
         programIds,
+        ver: user.tokenVersion,
       },
       authConfig,
     );
@@ -166,8 +213,11 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
     return c.json({ user: payload });
   });
 
-  app.post("/auth/register", async (c) => {
+  app.post("/auth/register", requestBodyLimit(), async (c) => {
     c.header("Cache-Control", "no-store");
+    const limited = enforce(registerLimiter, requestIp(c), c);
+    if (limited) return limited;
+
     const parsed = RegisterBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0]?.message ?? "Invalid registration payload.";
@@ -200,6 +250,7 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
         handle: result.user.handle,
         role: result.user.role,
         programIds: result.programIds,
+        ver: result.user.tokenVersion,
       },
       authConfig,
     );
@@ -208,13 +259,17 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
     return c.json({ user: payload }, 201);
   });
 
-  app.post("/auth/logout", (c) => {
+  app.post("/auth/logout", async (c) => {
     c.header("Cache-Control", "no-store");
+    const session = await authenticateRequest(c);
+    if (session) {
+      await repository.bumpTokenVersion(session.sub);
+    }
     c.header("Set-Cookie", buildClearSessionCookieHeader(authConfig));
     return c.json({ ok: true });
   });
 
-  app.post("/invites", async (c) => {
+  app.post("/invites", requestBodyLimit(), async (c) => {
     const session = await authenticateRequest(c);
     if (!session) {
       return c.json({ error: "Authentication required." }, 401);
@@ -222,6 +277,9 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
     if (session.role !== "admin" && session.role !== "coach") {
       return c.json({ error: "Only admins and coaches can issue invite codes." }, 403);
     }
+
+    const limited = enforce(inviteLimiter, session.sub, c);
+    if (limited) return limited;
 
     const parsed = InviteCreateBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -232,6 +290,22 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
       return c.json({ error: "Coaches can only issue student invite codes." }, 403);
     }
 
+    const programId = parsed.data.programId ?? null;
+    if (programId) {
+      if (!(await repository.programExists(programId))) {
+        return c.json({ error: "Unknown program." }, 400);
+      }
+      if (session.role !== "admin") {
+        const membership = await repository.findProgramMembership(session.sub, programId);
+        if (!membership) {
+          return c.json(
+            { error: "Only admins can issue invites for programs they do not belong to." },
+            403,
+          );
+        }
+      }
+    }
+
     const expiresAt = parsed.data.expiresInHours
       ? new Date(Date.now() + parsed.data.expiresInHours * 60 * 60 * 1000)
       : null;
@@ -239,7 +313,7 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
     const invite = await repository.createInvite({
       createdByUserId: session.sub,
       assignedRole: parsed.data.assignedRole,
-      programId: parsed.data.programId ?? null,
+      programId,
       maxUses: parsed.data.maxUses,
       expiresAt,
     });
@@ -267,11 +341,14 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
    * INVARIANT: Always returns HTTP 202 with an identical generic body regardless of whether
    * `targetHandle` exists or whether a mutual link just materialized. Zero notifications emitted.
    */
-  app.post("/links/intent", async (c) => {
+  app.post("/links/intent", requestBodyLimit(), async (c) => {
     const session = await authenticateRequest(c);
     if (!session) {
       return c.json({ error: "Authentication required." }, 401);
     }
+
+    const limited = enforce(linkIntentLimiter, session.sub, c);
+    if (limited) return limited;
 
     const parsed = LinkIntentBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {

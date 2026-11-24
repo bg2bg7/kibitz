@@ -24,6 +24,7 @@ export const users = pgTable(
     handle: text("handle").notNull(),
     passwordHash: text("password_hash").notNull(),
     role: userRoleEnum("role").notNull(),
+    tokenVersion: integer("token_version").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("users_handle_lower_idx").on(sql`lower(${table.handle})`)],

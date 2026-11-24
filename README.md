@@ -24,7 +24,9 @@ docker compose up -d
 This starts:
 
 - **PostgreSQL 16** on `localhost:5432` (`kibitz_suite`) — on first startup (empty volume), [`docker/postgres/init-db-and-admin.sh`](./docker/postgres/init-db-and-admin.sh) automatically applies all Drizzle migrations in `packages/db/drizzle/` and seeds the default `admin` account from `INITIAL_ADMIN_HANDLE` and `INITIAL_ADMIN_PASSWORD`.
-- **RustFS (S3-compatible `.pgna` storage)** on `localhost:9000` (Console: `http://localhost:9001`), auto-creating the `kibitz-pgna` bucket.
+- **RustFS (S3-compatible `.pgna` storage)** on `localhost:9000`, auto-creating the `kibitz-pgna` bucket. The RustFS admin console is disabled.
+
+**Network exposure:** API servers bind `127.0.0.1` by default (`SERVER_HOST`), and Docker Compose publishes PostgreSQL and S3 only on loopback (`POSTGRES_BIND`, `S3_BIND`). The S3 console is disabled. Production requires explicit secrets (`POSTGRES_PASSWORD`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, a strong `AUTH_JWT_SECRET`) and `SERVER_HOST=0.0.0.0` only behind a TLS-terminating reverse proxy.
 
 ### 2. Install Dependencies & Sync Database Migrations
 
@@ -58,6 +60,13 @@ pnpm typecheck           # Strict TypeScript checks across all packages & apps
 pnpm lint                # ESLint v9 flat config + boundary rules
 pnpm test                # Vitest unit & integration tests
 pnpm build               # Full Turborepo build (packages -> servers -> Vite web/PWA bundles)
+```
+
+Postgres-backed repository tests run only when `TEST_DATABASE_URL` points at a server where the
+configured role may `CREATE DATABASE`:
+
+```bash
+TEST_DATABASE_URL=postgresql://kibitz:<password>@localhost:5432/postgres pnpm test
 ```
 
 ---

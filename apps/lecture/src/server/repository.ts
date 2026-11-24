@@ -10,6 +10,7 @@ import {
   desc,
   eq,
   programMemberships,
+  programs,
   sql,
   studies,
   users,
@@ -48,6 +49,7 @@ export interface AccountProfile {
   id: string;
   handle: string;
   role: UserRole;
+  tokenVersion: number;
   createdAt: string;
 }
 
@@ -82,10 +84,11 @@ export interface StudyRepository {
   readonly storageKind: "postgres" | "memory";
   createStudy(input: CreateStudyInput): Promise<StudyRecord>;
   getStudyById(studyId: string): Promise<StudyRecord | null>;
-  listAllStudies(): Promise<StudyRecord[]>;
+  listAllStudies(limit?: number): Promise<StudyRecord[]>;
   listStudiesByOwnerId(ownerUserId: string): Promise<StudyRecord[]>;
   findAccountById(userId: string): Promise<AccountProfile | null>;
   findAccountByHandle(handle: string): Promise<AccountProfile | null>;
+  programExists(programId: string): Promise<boolean>;
   updateStudy(studyId: string, patch: UpdateStudyInput): Promise<StudyRecord | null>;
   deleteStudy(studyId: string): Promise<StudyRecord | null>;
   getViewerAccessContext(userId: string): Promise<ViewerAccessContext>;
@@ -181,7 +184,7 @@ export class PostgresStudyRepository implements StudyRepository {
     };
   }
 
-  async listAllStudies(): Promise<StudyRecord[]> {
+  async listAllStudies(limit?: number): Promise<StudyRecord[]> {
     const rows = await this.db
       .select({
         study: studies,
@@ -190,7 +193,8 @@ export class PostgresStudyRepository implements StudyRepository {
       })
       .from(studies)
       .innerJoin(users, eq(studies.ownerUserId, users.id))
-      .orderBy(desc(studies.updatedAt));
+      .orderBy(desc(studies.updatedAt))
+      .limit(limit ?? 501);
 
     return rows.map((row) => ({
       id: row.study.id,
@@ -244,6 +248,7 @@ export class PostgresStudyRepository implements StudyRepository {
         id: users.id,
         handle: users.handle,
         role: users.role,
+        tokenVersion: users.tokenVersion,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -255,6 +260,7 @@ export class PostgresStudyRepository implements StudyRepository {
       id: row.id,
       handle: row.handle,
       role: row.role,
+      tokenVersion: row.tokenVersion,
       createdAt: toIso(row.createdAt),
     };
   }
@@ -266,6 +272,7 @@ export class PostgresStudyRepository implements StudyRepository {
         id: users.id,
         handle: users.handle,
         role: users.role,
+        tokenVersion: users.tokenVersion,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -277,8 +284,18 @@ export class PostgresStudyRepository implements StudyRepository {
       id: row.id,
       handle: row.handle,
       role: row.role,
+      tokenVersion: row.tokenVersion,
       createdAt: toIso(row.createdAt),
     };
+  }
+
+  async programExists(programId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: programs.id })
+      .from(programs)
+      .where(eq(programs.id, programId))
+      .limit(1);
+    return Boolean(row);
   }
 
   async updateStudy(studyId: string, patch: UpdateStudyInput): Promise<StudyRecord | null> {
@@ -359,16 +376,31 @@ export class InMemoryStudyRepository implements StudyRepository {
   private readonly studiesById = new Map<string, StudyRecord>();
   private readonly coachLinks: CoachStudentLinkRecord[] = [];
   private readonly memberships: ProgramMembershipRecord[] = [];
+  private readonly programIds = new Set<string>();
 
-  registerAccount(account: { id: string; handle: string; role: UserRole; createdAt?: string }): AccountProfile {
+  seedProgram(programId: string): void {
+    this.programIds.add(programId);
+  }
+
+  registerAccount(account: {
+    id: string;
+    handle: string;
+    role: UserRole;
+    tokenVersion?: number;
+    createdAt?: string;
+  }): AccountProfile {
     const existing = this.accountsById.get(account.id);
     if (existing) {
+      if (account.tokenVersion !== undefined) {
+        existing.tokenVersion = account.tokenVersion;
+      }
       return existing;
     }
     const record: AccountProfile = {
       id: account.id,
       handle: account.handle,
       role: account.role,
+      tokenVersion: account.tokenVersion ?? 0,
       createdAt: account.createdAt ?? new Date().toISOString(),
     };
     this.accountsById.set(record.id, record);
@@ -376,11 +408,16 @@ export class InMemoryStudyRepository implements StudyRepository {
     return record;
   }
 
+  async programExists(programId: string): Promise<boolean> {
+    return this.programIds.has(programId);
+  }
+
   addCoachStudentLink(link: CoachStudentLinkRecord): void {
     this.coachLinks.push(link);
   }
 
   addProgramMembership(membership: ProgramMembershipRecord): void {
+    this.programIds.add(membership.programId);
     this.memberships.push(membership);
   }
 
@@ -416,9 +453,10 @@ export class InMemoryStudyRepository implements StudyRepository {
     return found ? { ...found, tags: [...found.tags] } : null;
   }
 
-  async listAllStudies(): Promise<StudyRecord[]> {
+  async listAllStudies(limit?: number): Promise<StudyRecord[]> {
     return [...this.studiesById.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit ?? 501)
       .map((s) => ({ ...s, tags: [...s.tags] }));
   }
 

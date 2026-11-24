@@ -11,6 +11,7 @@ export interface KibitzSessionUser {
   handle: string;
   role: KibitzUserRole;
   programIds: string[];
+  ver: number;
   iat: number;
   exp: number;
 }
@@ -42,6 +43,7 @@ function isSessionUser(value: unknown): value is KibitzSessionUser {
       obj["role"] === "coach" ||
       obj["role"] === "student") &&
     Array.isArray(obj["programIds"]) &&
+    typeof obj["ver"] === "number" &&
     typeof obj["iat"] === "number" &&
     typeof obj["exp"] === "number"
   );

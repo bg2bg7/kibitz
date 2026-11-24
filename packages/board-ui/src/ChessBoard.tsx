@@ -162,6 +162,10 @@ export function ChessBoard({
   const commitMove = (from: string, to: string) => {
     if (!interactive || !onMove) return;
     const matchingMoves = legalMoves.filter((m) => m.from === from && m.to === to);
+    if (matchingMoves.length === 0) {
+      setSelectionState({ fen, square: null });
+      return;
+    }
     const hasPromotion = matchingMoves.some((m) => Boolean(m.promotion));
     if (hasPromotion) {
       const piece = pieceBySquare.get(from);

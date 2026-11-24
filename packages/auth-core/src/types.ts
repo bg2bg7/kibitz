@@ -11,6 +11,7 @@ export const SessionPayloadSchema = z.object({
   handle: z.string().min(2).max(64),
   role: UserRoleSchema,
   programIds: z.array(z.string().uuid()).default([]),
+  ver: z.number().int().nonnegative().default(0),
   iat: z.number().int().nonnegative(),
   exp: z.number().int().positive(),
 });

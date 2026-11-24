@@ -5,8 +5,6 @@ export default defineConfig({
   schema: "./src/schema/index.ts",
   out: "./drizzle",
   dbCredentials: {
-    url:
-      process.env["DATABASE_URL"] ??
-      "postgresql://kibitz:kibitz_dev_password@localhost:5432/kibitz_suite",
+    url: process.env["DATABASE_URL"] ?? "postgresql://kibitz@localhost:5432/kibitz_suite",
   },
 });

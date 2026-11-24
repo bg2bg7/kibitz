@@ -31,14 +31,14 @@ function assignment(overrides: Partial<AssignmentRecord>): AssignmentRecord {
 
 describe("@suite/seconds server", () => {
   it("exposes /health", async () => {
-    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG });
+    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG, rateLimits: { enabled: false } });
     const health = await app.request("/health");
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ status: "ok", service: "seconds" });
   });
 
   it("rejects unauthenticated workbook requests with a sign-in prompt", async () => {
-    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG });
+    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG, rateLimits: { enabled: false } });
     const response = await app.request("/api/assignments");
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({
@@ -46,8 +46,39 @@ describe("@suite/seconds server", () => {
     });
   });
 
+  it("rejects invalid and revoked sessions", async () => {
+    const repository = new InMemoryAssignmentRepository();
+    repository.seedUser({
+      id: STUDENT_ID,
+      handle: "student_sam",
+      role: "student",
+      tokenVersion: 1,
+    });
+    const app = createSecondsApp({
+      authConfig: TEST_AUTH_CONFIG,
+      repository,
+      rateLimits: { enabled: false },
+    });
+
+    const invalid = await app.request("/api/assignments", {
+      headers: { cookie: "kibitz_session=not-a-jwt" },
+    });
+    expect(invalid.status).toBe(401);
+
+    const stale = await signSessionToken(
+      { sub: STUDENT_ID, handle: "student_sam", role: "student", programIds: [], ver: 0 },
+      TEST_AUTH_CONFIG,
+    );
+    const staleRes = await app.request("/api/assignments", {
+      headers: { cookie: `kibitz_session=${stale.token}` },
+    });
+    expect(staleRes.status).toBe(401);
+  });
+
   it("returns only the viewer's assigned workbooks with CORS credentials for the Seconds origin", async () => {
     const repository = new InMemoryAssignmentRepository();
+    repository.seedUser({ id: STUDENT_ID, handle: "student_sam", role: "student" });
+    repository.seedUser({ id: OTHER_STUDENT_ID, handle: "student_kai", role: "student" });
     repository.addAssignment(assignment({}));
     repository.addAssignment(
       assignment({
@@ -69,7 +100,11 @@ describe("@suite/seconds server", () => {
       }),
     );
 
-    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG, repository });
+    const app = createSecondsApp({
+      authConfig: TEST_AUTH_CONFIG,
+      repository,
+      rateLimits: { enabled: false },
+    });
     const { token } = await signSessionToken(
       { sub: STUDENT_ID, handle: "student_sam", role: "student", programIds: [] },
       TEST_AUTH_CONFIG,
@@ -106,7 +141,7 @@ describe("@suite/seconds server", () => {
   });
 
   it("serves a public two-up scoresheet PDF", async () => {
-    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG });
+    const app = createSecondsApp({ authConfig: TEST_AUTH_CONFIG, rateLimits: { enabled: false } });
     const response = await app.request("/api/scoresheets.pdf");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/pdf");

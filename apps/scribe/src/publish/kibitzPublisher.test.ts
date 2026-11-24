@@ -15,6 +15,7 @@ function makeSession(role: SessionPayload["role"]): SessionPayload {
     handle: "coach-test",
     role,
     programIds: [],
+    ver: 0,
     iat: 1_700_000_000,
     exp: 1_900_000_000,
   };
@@ -190,6 +191,50 @@ describe("@suite/scribe isolated publish client", () => {
     expect(capturedAuth).toBe("");
     expect(capturedVisibility).toBe("public_moderated");
     expect(capturedTags).toBe(JSON.stringify(["openings", "italian-game"]));
+  });
+
+  it("rejects a corrupt archive before uploading", async () => {
+    const draft = createDemoItalianDraft();
+    let fetchCalls = 0;
+    const mockFetch: typeof fetch = async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify({ studyId: "should-not-run" }), { status: 201 });
+    };
+
+    const result = await publishArchiveToKibitz({
+      kibitzApiBaseUrl: "http://localhost:4002",
+      session: makeSession("coach"),
+      manifest: draft.manifest,
+      archiveBytes: new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+      fetchImpl: mockFetch,
+    });
+
+    expect(result.published).toBe(false);
+    expect(result.message).toContain("PGNA");
+    expect(fetchCalls).toBe(0);
+  });
+
+  it("reports a network failure without throwing", async () => {
+    const draft = createDemoItalianDraft();
+    const packed = await packPgnaArchive({
+      manifest: draft.manifest,
+      pgnText: draft.pgnText,
+    });
+    const mockFetch: typeof fetch = async () => {
+      throw new Error("connection refused");
+    };
+
+    const result = await publishArchiveToKibitz({
+      kibitzApiBaseUrl: "http://localhost:4002",
+      session: makeSession("coach"),
+      manifest: draft.manifest,
+      archiveBytes: packed.zipBytes,
+      fetchImpl: mockFetch,
+    });
+
+    expect(result.published).toBe(false);
+    expect(result.message).toContain("Network error");
+    expect(result.message).toContain("connection refused");
   });
 
   it("accepts https remote and 127.0.0.1 loopback API base URLs and fetches existing author tags", async () => {

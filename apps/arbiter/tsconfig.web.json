@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["vite/client"]
   },
-  "include": ["src/web", "src/shared", "vite.config.ts"]
+  "include": ["src/web", "src/shared", "src/test", "vite.config.ts", "vitest.config.ts"]
 }

@@ -4,6 +4,7 @@ import {
   INITIAL_FEN,
   calculateEloDelta,
   calculateSolkoff,
+  estimatePerformanceRating,
   generatePairings,
   isLegalMove,
   parsePgnGames,
@@ -50,6 +51,67 @@ describe("@suite/chess-core", () => {
     expect(
       calculateEloDelta({ playerRating: 1500, opponentRating: 1500, score: 0.5, kFactor: 20 }),
     ).toBe(0);
+  });
+
+  it("rewards upsets and penalizes losses without symmetric score leakage", () => {
+    const win = calculateEloDelta({
+      playerRating: 1200,
+      opponentRating: 1600,
+      score: 1,
+      kFactor: 20,
+    });
+    const loss = calculateEloDelta({
+      playerRating: 1600,
+      opponentRating: 1200,
+      score: 0,
+      kFactor: 20,
+    });
+    const expectedLoss = calculateEloDelta({
+      playerRating: 1600,
+      opponentRating: 1200,
+      score: 0,
+      kFactor: 20,
+    });
+    const favoriteWin = calculateEloDelta({
+      playerRating: 1600,
+      opponentRating: 1200,
+      score: 1,
+      kFactor: 20,
+    });
+
+    expect(win).toBeGreaterThan(favoriteWin);
+    expect(loss).toBeLessThan(0);
+    expect(loss).toBe(expectedLoss);
+    expect(win).toBeGreaterThan(0);
+  });
+
+  it("estimates performance rating monotonically with score", () => {
+    const opponents = [1400, 1500, 1600];
+    const low = estimatePerformanceRating(opponents, 1);
+    const mid = estimatePerformanceRating(opponents, 2);
+    const high = estimatePerformanceRating(opponents, 3);
+
+    expect(low).toBeLessThan(mid);
+    expect(mid).toBeLessThan(high);
+    expect(estimatePerformanceRating([], 0)).toBe(0);
+  });
+
+  it("pairings exclude inactive players, assign a bye, and order deterministically", () => {
+    const players = [
+      { id: "zeta", rating: 1500, score: 2, opponentsPlayed: [], colorHistory: [], active: true },
+      { id: "alpha", rating: 1600, score: 2, opponentsPlayed: [], colorHistory: [], active: true },
+      { id: "beta", rating: 1200, score: 1, opponentsPlayed: [], colorHistory: [], active: true },
+      { id: "inactive", rating: 2000, score: 0, opponentsPlayed: [], colorHistory: [], active: false },
+    ];
+
+    const pairings = generatePairings(players, "swiss");
+
+    expect(pairings).toEqual([
+      { board: 1, whitePlayerId: "alpha", blackPlayerId: "zeta" },
+      { board: 2, whitePlayerId: "beta", blackPlayerId: null },
+    ]);
+    expect(pairings.some((pairing) => pairing.whitePlayerId === "inactive")).toBe(false);
+    expect(generatePairings(players, "swiss")).toEqual(pairings);
   });
 
   it("parses multi-game PGNs with nested RAVs, root/variation comments, NAGs, and [FEN]", () => {

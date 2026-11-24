@@ -22,6 +22,13 @@
       "when": 1795476725097,
       "tag": "0002_powerful_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795482316145,
+      "tag": "0003_shallow_aaron_stack",
+      "breakpoints": true
     }
   ]
 }

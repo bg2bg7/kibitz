@@ -46,6 +46,11 @@ async function auditPackageManifests() {
       reason: "Client-first SPA must not depend on @suite/db",
     },
     {
+      workspace: "packages/server-kit",
+      forbidden: ["@suite/db"],
+      reason: "Shared HTTP security middleware must stay DB-agnostic",
+    },
+    {
       workspace: "packages/chess-core",
       forbidden: [
         "react",
@@ -152,6 +157,12 @@ async function verifyEslintGuardrails() {
       name: "apps/lecture web client importing @suite/db",
       filePath: path.join(REPO_ROOT, "apps/lecture/src/web/__boundary_probe__.ts"),
       code: 'import { studies } from "@suite/db";\nexport const s = studies;\n',
+      expectedRule: "no-restricted-imports",
+    },
+    {
+      name: "apps/lecture web client importing @suite/server-kit",
+      filePath: path.join(REPO_ROOT, "apps/lecture/src/web/__boundary_probe__.ts"),
+      code: 'import { suiteHttp } from "@suite/server-kit";\nexport const s = suiteHttp;\n',
       expectedRule: "no-restricted-imports",
     },
   ];

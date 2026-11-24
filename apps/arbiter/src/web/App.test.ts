@@ -11,6 +11,7 @@ function sessionUser(role: KibitzSessionUser["role"], handle: string): KibitzSes
     handle,
     role,
     programIds: [],
+    ver: 0,
     iat: 100,
     exp: 9999999999,
   };

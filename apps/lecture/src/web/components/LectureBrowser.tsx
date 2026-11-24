@@ -33,6 +33,8 @@ export function LectureBrowser({
   const [authors, setAuthors] = useState<AuthorSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,6 +44,7 @@ export function LectureBrowser({
         setStudies(data.studies);
         setTags(data.tags);
         setAuthors(data.authors);
+        setTruncated(data.truncated);
         setError(null);
       })
       .catch((err) => {
@@ -55,7 +58,7 @@ export function LectureBrowser({
     return () => {
       cancelled = true;
     };
-  }, [selectedTag, appliedQuery]);
+  }, [selectedTag, appliedQuery, reloadKey]);
 
   const handleSelectTag = (nextTag: string | null) => {
     const resolved = nextTag === selectedTag ? null : nextTag;
@@ -208,8 +211,24 @@ export function LectureBrowser({
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
         >
-          {error}
+          <p>{error}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setReloadKey((key) => key + 1);
+            }}
+            className="mt-3 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-100"
+          >
+            Retry
+          </button>
         </div>
+      ) : null}
+
+      {!loading && truncated ? (
+        <p role="status" className="text-xs font-medium text-slate-500">
+          Showing the first 500 lectures.
+        </p>
       ) : null}
 
       {/* Loading / Grid / Empty */}

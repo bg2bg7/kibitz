@@ -1,11 +1,12 @@
-import {
-  extractSessionToken,
-  isAllowedSuiteOrigin,
-  resolveAuthConfig,
-  verifySessionToken,
-  type SessionJwtConfig,
-} from "@suite/auth-core";
+import { resolveAuthConfig, type SessionJwtConfig } from "@suite/auth-core";
 import { buildTwoUpScoresheetPdf } from "@suite/print-kit/scoresheet";
+import {
+  clientIp,
+  createWindowRateLimiter,
+  rateLimitMiddleware,
+  resolveSessionUser,
+  suiteHttp,
+} from "@suite/server-kit";
 import { Hono } from "hono";
 import {
   InMemoryAssignmentRepository,
@@ -32,6 +33,8 @@ export interface AssignedWorkbookDto {
 export interface CreateSecondsAppOptions {
   authConfig?: SessionJwtConfig;
   repository?: AssignmentRepository;
+  rateLimits?: { enabled?: boolean; now?: () => number };
+  trustProxy?: boolean;
 }
 
 function toAssignedWorkbookDto(record: AssignmentRecord): AssignedWorkbookDto {
@@ -51,40 +54,46 @@ function toAssignedWorkbookDto(record: AssignmentRecord): AssignedWorkbookDto {
 export function createSecondsApp(options: CreateSecondsAppOptions = {}) {
   const authConfig = options.authConfig ?? resolveAuthConfig(process.env);
   const repository = options.repository ?? new InMemoryAssignmentRepository();
+  const trustProxy = options.trustProxy ?? process.env["TRUST_PROXY"] === "true";
+  const rateLimitsEnabled = options.rateLimits?.enabled ?? true;
   const app = new Hono();
 
-  app.use("*", async (c, next) => {
-    const origin = c.req.header("origin");
-    const allowedOrigin = origin && isAllowedSuiteOrigin(origin, authConfig) ? origin : null;
-    if (allowedOrigin) {
-      c.header("Access-Control-Allow-Origin", allowedOrigin);
-      c.header("Access-Control-Allow-Credentials", "true");
-      c.header("Access-Control-Allow-Methods", "GET, OPTIONS");
-      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      c.header("Vary", "Origin");
-    }
-    if (c.req.method === "OPTIONS") {
-      return c.body(null, allowedOrigin ? 204 : 403);
-    }
-    await next();
+  const globalLimiter = createWindowRateLimiter({
+    windowMs: 60_000,
+    max: 120,
+    now: options.rateLimits?.now,
   });
+
+  app.use(
+    "*",
+    suiteHttp({
+      authConfig,
+      methods: "GET, OPTIONS",
+      secure: process.env.NODE_ENV === "production",
+    }),
+  );
+  if (rateLimitsEnabled) {
+    app.use(
+      "*",
+      rateLimitMiddleware(globalLimiter, (c) => clientIp(c, { trustProxy })),
+    );
+  }
 
   app.get("/health", (c) => c.json({ status: "ok", service: "seconds" }));
 
   app.get("/api/assignments", async (c) => {
-    const token = extractSessionToken({
-      authorization: c.req.header("authorization"),
-      cookie: c.req.header("cookie"),
-    });
-    if (!token) {
-      return c.json({ error: SIGN_IN_REQUIRED_MESSAGE }, 401);
-    }
-    const verified = await verifySessionToken(token, authConfig);
-    if (!verified.valid || !verified.payload) {
+    const viewer = await resolveSessionUser(
+      {
+        authorization: c.req.header("authorization"),
+        cookie: c.req.header("cookie"),
+      },
+      authConfig,
+      (userId) => repository.findUserById(userId),
+    );
+    if (!viewer) {
       return c.json({ error: SIGN_IN_REQUIRED_MESSAGE }, 401);
     }
 
-    const viewer = verified.payload;
     try {
       const records = await repository.listAssignmentsForStudent(viewer.sub);
       c.header("Cache-Control", "no-store");

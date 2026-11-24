@@ -141,6 +141,7 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
       1500,
     );
     expect(valid.valid).toBe(true);
+    expect(valid.payload?.ver).toBe(0);
 
     const expired = validateSessionPayload(
       {
@@ -171,6 +172,7 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
         handle: "coach_alice",
         role: "coach",
         programIds: ["55555555-5555-4555-8555-555555555555"],
+        ver: 7,
       },
       config,
       1000,
@@ -178,6 +180,7 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
 
     const verified = await verifySessionToken(token, config, 1500);
     expect(verified).toEqual({ valid: true, payload });
+    expect(verified.payload?.ver).toBe(7);
 
     const expired = await verifySessionToken(token, config, 5000);
     expect(expired).toEqual({ valid: false, payload: null, reason: "expired" });
@@ -218,6 +221,7 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
     expect(cleared).toContain("Domain=.kibitz.org");
 
     expect(parseSessionCookie("other=1; kibitz_session=abc.def.ghi; foo=bar")).toBe("abc.def.ghi");
+    expect(parseSessionCookie("kibitz_session=bad%zzvalue")).toBeNull();
     expect(
       extractSessionToken({ authorization: "Bearer bearer.jwt.tok", cookie: "kibitz_session=x" }),
     ).toBe("bearer.jwt.tok");
@@ -225,10 +229,38 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
 
     expect(isAllowedSuiteOrigin("http://localhost:5170", localCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("http://localhost:5175", localCfg)).toBe(true);
+    expect(isAllowedSuiteOrigin("http://localhost:4005", localCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://evil.example.com", localCfg)).toBe(false);
-    expect(isAllowedSuiteOrigin("https://kibitz.org", prodCfg)).toBe(true);
+    expect(isAllowedSuiteOrigin("https://kibitz.org", prodCfg)).toBe(false);
+    expect(isAllowedSuiteOrigin("https://www.kibitz.org", prodCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://arbiter.kibitz.org", prodCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://unknown.kibitz.org", prodCfg)).toBe(false);
+  });
+
+  it("fails fast in production on the development secret or a loopback cookie domain", () => {
+    expect(() =>
+      resolveAuthConfig({
+        NODE_ENV: "production",
+        AUTH_JWT_SECRET: "dev-only-replace-me-with-at-least-32-random-bytes",
+        AUTH_COOKIE_DOMAIN: "kibitz.org",
+      }),
+    ).toThrow(/development default/);
+
+    expect(() =>
+      resolveAuthConfig({
+        NODE_ENV: "production",
+        AUTH_JWT_SECRET: "a-very-strong-production-secret-of-over-32-bytes",
+        AUTH_COOKIE_DOMAIN: "localhost",
+      }),
+    ).toThrow(/AUTH_COOKIE_DOMAIN/);
+
+    expect(() =>
+      resolveAuthConfig({
+        NODE_ENV: "production",
+        AUTH_JWT_SECRET: "a-very-strong-production-secret-of-over-32-bytes",
+        AUTH_COOKIE_DOMAIN: "127.0.0.1",
+      }),
+    ).toThrow(/AUTH_COOKIE_DOMAIN/);
   });
 
   it("hashes and verifies bcrypt passwords compatible with Postgres pgcrypto", async () => {

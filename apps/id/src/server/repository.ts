@@ -12,6 +12,7 @@ import {
   lt,
   or,
   programMemberships,
+  programs,
   sql,
   users,
   type SuiteDatabase,
@@ -22,7 +23,14 @@ export interface UserRecord {
   handle: string;
   passwordHash: string;
   role: UserRole;
+  tokenVersion: number;
   createdAt: string;
+}
+
+export interface ProgramMembershipRecord {
+  programId: string;
+  userId: string;
+  role: "director" | "coach" | "student";
 }
 
 export interface InviteRecord {
@@ -56,6 +64,9 @@ export interface IdentityRepository {
   findUserByHandle(handle: string): Promise<UserRecord | null>;
   findUserById(userId: string): Promise<UserRecord | null>;
   getUserProgramIds(userId: string): Promise<string[]>;
+  findProgramMembership(userId: string, programId: string): Promise<ProgramMembershipRecord | null>;
+  programExists(programId: string): Promise<boolean>;
+  bumpTokenVersion(userId: string): Promise<number>;
   createInvite(input: {
     createdByUserId: string;
     assignedRole: UserRole;
@@ -125,6 +136,7 @@ export class PostgresIdentityRepository implements IdentityRepository {
       handle: row.handle,
       passwordHash: row.passwordHash,
       role: row.role,
+      tokenVersion: row.tokenVersion,
       createdAt: row.createdAt.toISOString(),
     };
   }
@@ -137,8 +149,48 @@ export class PostgresIdentityRepository implements IdentityRepository {
       handle: row.handle,
       passwordHash: row.passwordHash,
       role: row.role,
+      tokenVersion: row.tokenVersion,
       createdAt: row.createdAt.toISOString(),
     };
+  }
+
+  async findProgramMembership(
+    userId: string,
+    programId: string,
+  ): Promise<ProgramMembershipRecord | null> {
+    const [row] = await this.db
+      .select({
+        programId: programMemberships.programId,
+        userId: programMemberships.userId,
+        role: programMemberships.role,
+      })
+      .from(programMemberships)
+      .where(
+        and(
+          eq(programMemberships.userId, userId),
+          eq(programMemberships.programId, programId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  async programExists(programId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: programs.id })
+      .from(programs)
+      .where(eq(programs.id, programId))
+      .limit(1);
+    return Boolean(row);
+  }
+
+  async bumpTokenVersion(userId: string): Promise<number> {
+    const [row] = await this.db
+      .update(users)
+      .set({ tokenVersion: sql`${users.tokenVersion} + 1` })
+      .where(eq(users.id, userId))
+      .returning({ tokenVersion: users.tokenVersion });
+    return row?.tokenVersion ?? 0;
   }
 
   async getUserProgramIds(userId: string): Promise<string[]> {
@@ -295,6 +347,7 @@ export class PostgresIdentityRepository implements IdentityRepository {
           handle: created.handle,
           passwordHash: created.passwordHash,
           role: created.role,
+          tokenVersion: created.tokenVersion,
           createdAt: created.createdAt.toISOString(),
         },
         programIds,
@@ -447,6 +500,11 @@ export class InMemoryIdentityRepository implements IdentityRepository {
   readonly storageKind = "memory" as const;
   private readonly usersById = new Map<string, UserRecord>();
   private readonly programIdsByUser = new Map<string, Set<string>>();
+  private readonly programIds = new Set<string>();
+  private readonly membershipRoleByUserProgram = new Map<
+    string,
+    Map<string, "director" | "coach" | "student">
+  >();
   private readonly invitesByCode = new Map<string, InviteRecord>();
   private readonly pendingIntents = new Set<string>();
   private readonly links = new Map<
@@ -454,25 +512,66 @@ export class InMemoryIdentityRepository implements IdentityRepository {
     { coachUserId: string; studentUserId: string; createdAt: string; revokedAt: string | null }
   >();
 
+  seedProgram(programId: string): void {
+    this.programIds.add(programId);
+  }
+
+  seedProgramMembership(
+    programId: string,
+    userId: string,
+    role: "director" | "coach" | "student",
+  ): void {
+    this.programIds.add(programId);
+    const memberships = this.membershipRoleByUserProgram.get(userId) ?? new Map();
+    memberships.set(programId, role);
+    this.membershipRoleByUserProgram.set(userId, memberships);
+    const programIds = this.programIdsByUser.get(userId) ?? new Set<string>();
+    programIds.add(programId);
+    this.programIdsByUser.set(userId, programIds);
+  }
+
   seedUser(input: {
     id?: string;
     handle: string;
     passwordHash: string;
     role: UserRole;
     programIds?: string[];
+    tokenVersion?: number;
   }): UserRecord {
     const record: UserRecord = {
       id: input.id ?? randomUUID(),
       handle: input.handle.trim(),
       passwordHash: input.passwordHash,
       role: input.role,
+      tokenVersion: input.tokenVersion ?? 0,
       createdAt: new Date().toISOString(),
     };
     this.usersById.set(record.id, record);
-    if (input.programIds?.length) {
-      this.programIdsByUser.set(record.id, new Set(input.programIds));
+    for (const programId of input.programIds ?? []) {
+      this.seedProgramMembership(programId, record.id, "student");
     }
     return record;
+  }
+
+  async findProgramMembership(
+    userId: string,
+    programId: string,
+  ): Promise<ProgramMembershipRecord | null> {
+    const role = this.membershipRoleByUserProgram.get(userId)?.get(programId);
+    return role ? { programId, userId, role } : null;
+  }
+
+  async programExists(programId: string): Promise<boolean> {
+    return this.programIds.has(programId);
+  }
+
+  async bumpTokenVersion(userId: string): Promise<number> {
+    const user = this.usersById.get(userId);
+    if (!user) {
+      return 0;
+    }
+    user.tokenVersion += 1;
+    return user.tokenVersion;
   }
 
   async findUserByHandle(handle: string): Promise<UserRecord | null> {

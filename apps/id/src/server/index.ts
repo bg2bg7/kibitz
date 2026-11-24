@@ -51,10 +51,11 @@ async function bootstrapRepository(): Promise<IdentityRepository> {
 }
 
 const port = Number(process.env["ID_SERVER_PORT"] ?? 4001);
+const hostname = process.env["SERVER_HOST"]?.trim() || "127.0.0.1";
 const authConfig = resolveAuthConfig(process.env);
 const repository = await bootstrapRepository();
 const app = createIdApp({ repository, authConfig });
 
-serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`[id] listening on http://localhost:${info.port}`);
+serve({ fetch: app.fetch, port, hostname }, (info) => {
+  console.log(`[id] listening on http://${hostname}:${info.port}`);
 });
