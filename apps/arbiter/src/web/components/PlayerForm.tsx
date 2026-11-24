@@ -8,11 +8,11 @@ import {
   playerDraftFromPlayer,
   type Player,
   type PlayerDraft,
-} from "../domain/club";
+} from "../../shared/arbiter.js";
 
 export interface PlayerFormProps {
   initialPlayer?: Player;
-  onSubmit: (draft: PlayerDraft) => void;
+  onSubmit: (draft: PlayerDraft) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -24,20 +24,28 @@ export function PlayerForm({ initialPlayer, onSubmit, onCancel }: PlayerFormProp
   const [rating, setRating] = useState(
     initial?.rating === null || initial?.rating === undefined ? "" : String(initial.rating),
   );
-  const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const trimmedName = fullName.trim();
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!trimmedName) return;
-    onSubmit({
-      fullName: trimmedName,
-      kibitzId: kibitzId.trim(),
-      group,
-      rating: parseRatingInput(rating),
-      notes: notes.trim(),
-    });
+    if (!trimmedName || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onSubmit({
+        fullName: trimmedName,
+        kibitzId: kibitzId.trim(),
+        group,
+        rating: parseRatingInput(rating),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this player.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -95,22 +103,18 @@ export function PlayerForm({ initialPlayer, onSubmit, onCancel }: PlayerFormProp
             className="rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
           />
         </label>
-
-        <label className="flex flex-col gap-1 text-xs font-medium text-slate-700 sm:col-span-2">
-          Notes
-          <textarea
-            rows={3}
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-slate-500 focus:outline-none"
-          />
-        </label>
       </div>
+
+      {error !== null ? (
+        <p role="alert" className="mt-3 text-xs font-medium text-red-700">
+          {error}
+        </p>
+      ) : null}
 
       <div className="mt-3 flex items-center gap-2">
         <button
           type="submit"
-          disabled={!trimmedName}
+          disabled={!trimmedName || submitting}
           className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {initialPlayer ? "Save changes" : "Save player"}

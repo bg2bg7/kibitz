@@ -91,9 +91,11 @@ Boundaries are enforced in `eslint.config.mjs` and verified automatically in CI 
 | Workspace / Path                                  | Forbidden Imports / Globals                                                                                                                                                                                  |
 | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/kibitz/**`                                  | `@suite/auth-core`, `@suite/db`, analytics/telemetry packages, sibling apps                                                                                                                                  |
-| `apps/arbiter/**`                                 | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted for the client-only PWA)                                                                                                               |
-| `apps/seconds/**`                                 | Sibling apps                                                                                                                                                                                                |
-| `apps/seconds/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` and `@suite/db` remain available to `apps/seconds/src/server/**`)                                                                                               |
+| `apps/arbiter/src/server/**`                      | Sibling apps (`@suite/auth-core` and `@suite/db` are explicitly permitted)                                                                                                                                   |
+| `apps/arbiter/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                                       |
+| `apps/arbiter/src/shared/**`                      | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                                       |
+| `apps/seconds/**`                                 | Sibling apps                                                                                                                                                                                                 |
+| `apps/seconds/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` and `@suite/db` remain available to `apps/seconds/src/server/**`)                                                                                              |
 | `apps/scribe/src/**` (excluding `src/publish/**`) | `@suite/auth-core`, `@suite/db`, sibling apps                                                                                                                                                                |
 | `apps/scribe/src/publish/**`                      | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted here)                                                                                                                                  |
 | `apps/*/src/web/**`                               | `@suite/db`, sibling apps                                                                                                                                                                                    |
@@ -115,12 +117,12 @@ Each hybrid app lives in a single workspace package under `apps/<name>/`:
 
 ## 5. Subdomain & Local Port Map
 
-| Workspace      | Production Subdomain | Vite Dev Port | Backend API / WS Port | Auth Required?            |
-| :------------- | :------------------- | :-----------: | :-------------------: | :------------------------ |
-| `apps/kibitz`  | `<domain>`           |    `5170`     |           —           | Optional (top-menu sign-in) |
-| `apps/id`      | `id.<domain>`        |    `5171`     |        `4001`         | Core Auth Service           |
-| `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)   |
-| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token            |
-| `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)     |
+| Workspace      | Production Subdomain | Vite Dev Port | Backend API / WS Port | Auth Required?                       |
+| :------------- | :------------------- | :-----------: | :-------------------: | :----------------------------------- |
+| `apps/kibitz`  | `<domain>`           |    `5170`     |           —           | Optional (top-menu sign-in)          |
+| `apps/id`      | `id.<domain>`        |    `5171`     |        `4001`         | Core Auth Service                    |
+| `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)            |
+| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token                     |
+| `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)              |
 | `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |        `4005`         | Yes (admin / head coach / assistant) |
-| `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments) |
+| `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments)   |

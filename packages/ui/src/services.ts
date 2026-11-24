@@ -81,8 +81,7 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
     id: "seconds",
     name: "Seconds",
     tagline: "Assigned Workbooks & Printable Scoresheets",
-    description:
-      "Open coach-assigned PGNA workbooks and print a two-up notation scoresheet PDF.",
+    description: "Open coach-assigned PGNA workbooks and print a two-up notation scoresheet PDF.",
     subdomain: "seconds",
     devPort: 5176,
     apiPort: 4004,
