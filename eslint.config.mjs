@@ -116,7 +116,7 @@ export default tseslint.config(
     name: "kibitz/react-frontend",
     files: [
       "apps/kibitz/src/**/*.{ts,tsx}",
-      "apps/arbiter/src/**/*.{ts,tsx}",
+      "apps/arbiter/src/web/**/*.{ts,tsx}",
       "apps/seconds/src/**/*.{ts,tsx}",
       "apps/scribe/src/**/*.{ts,tsx}",
       "apps/*/src/web/**/*.{ts,tsx}",
@@ -171,12 +171,20 @@ export default tseslint.config(
   },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 1: Client-Only Arbiter PWA
-  // Arbiter has no server: it may use @suite/auth-core types, but must never bundle @suite/db.
+  // HARD ARCHITECTURAL BOUNDARY 1: Hybrid Arbiter Service
+  // Server code may use @suite/auth-core and @suite/db; web and shared code may never import @suite/db.
   // ---------------------------------------------------------------------------
   {
-    name: "kibitz/boundary-client-only-arbiter",
+    name: "kibitz/boundary-arbiter-server",
     files: ["apps/arbiter/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    ignores: ["apps/arbiter/src/web/**"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [crossAppPatternsFor("arbiter")] }],
+    },
+  },
+  {
+    name: "kibitz/boundary-arbiter-shared",
+    files: ["apps/arbiter/src/shared/**/*.{ts,tsx,js,jsx}"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -185,10 +193,22 @@ export default tseslint.config(
             {
               group: ["@suite/db", "@suite/db/*"],
               message:
-                "CLIENT-ONLY PWA BOUNDARY VIOLATION: apps/arbiter is a client-only PWA and cannot bundle the server database (@suite/db).",
+                "Arbiter shared code is isomorphic and must never import @suite/db; only src/server/** may.",
             },
             crossAppPatternsFor("arbiter"),
           ],
+        },
+      ],
+    },
+  },
+  {
+    name: "kibitz/boundary-arbiter-web",
+    files: ["apps/arbiter/src/web/**/*.{ts,tsx,js,jsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [NO_DB_IN_WEB_PATTERN, crossAppPatternsFor("arbiter")],
         },
       ],
     },

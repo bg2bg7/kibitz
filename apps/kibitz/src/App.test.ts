@@ -12,7 +12,11 @@ describe("@suite/kibitz homepage", () => {
     expect(html).toContain("Self-hosted chess tools");
     expect(html).toContain('id="nav-sign-in"');
     expect(html).toContain("Sign in");
-    expect(html).toContain("4 live · 2 in development");
+
+    // The header counts must match the catalog, not a frozen snapshot of it.
+    const liveCount = SUITE_SERVICES.filter((service) => service.status === "available").length;
+    const upcomingCount = SUITE_SERVICES.length - liveCount;
+    expect(html).toContain(`${liveCount} live · ${upcomingCount} in development`);
 
     for (const service of SUITE_SERVICES) {
       expect(html).toContain(service.name);

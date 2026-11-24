@@ -95,8 +95,8 @@ async function verifyEslintGuardrails() {
       expectedRule: "no-restricted-imports",
     },
     {
-      name: "apps/arbiter importing @suite/db",
-      filePath: path.join(REPO_ROOT, "apps/arbiter/src/__boundary_probe__.ts"),
+      name: "apps/arbiter/src/web importing @suite/db",
+      filePath: path.join(REPO_ROOT, "apps/arbiter/src/web/__boundary_probe__.ts"),
       code: 'import { users } from "@suite/db";\nexport const u = users;\n',
       expectedRule: "no-restricted-imports",
     },
@@ -168,12 +168,17 @@ async function verifyEslintGuardrails() {
     }
   }
 
-  // Positive controls: the former offline-PWA isolation boundary is gone.
+  // Positive controls: the former offline-PWA isolation boundary is gone; arbiter is hybrid.
   const allowedImports = [
     {
-      name: "apps/arbiter importing @suite/auth-core",
-      filePath: path.join(REPO_ROOT, "apps/arbiter/src/__boundary_probe__.ts"),
+      name: "apps/arbiter/src/web importing @suite/auth-core",
+      filePath: path.join(REPO_ROOT, "apps/arbiter/src/web/__boundary_probe__.ts"),
       code: 'import type { SessionPayload } from "@suite/auth-core";\nexport type T = SessionPayload;\n',
+    },
+    {
+      name: "apps/arbiter/src/server importing @suite/db",
+      filePath: path.join(REPO_ROOT, "apps/arbiter/src/server/__boundary_probe__.ts"),
+      code: 'import { createDbClient } from "@suite/db";\nexport const f = createDbClient;\n',
     },
     {
       name: "apps/seconds server importing @suite/db",
@@ -244,5 +249,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  "Boundary verification PASSED: client-only arbiter, seconds web, pure package, deterministic port, and cross-app guardrails are active (offline-PWA isolation is no longer enforced).",
+  "Boundary verification PASSED: hybrid arbiter server/web split, seconds web, pure package, deterministic port, and cross-app guardrails are active (offline-PWA isolation is no longer enforced).",
 );

@@ -12,7 +12,8 @@ This document defines the workspace dependency graph, self-hosting and student-s
    - Resellers and multi-school organizations therefore run a single instance that serves all of their tenants.
 2. **Offline-Capable PWAs (`apps/arbiter`, `apps/seconds`):**
    - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`) that follow the same architectural rules as every other workspace app — no special dependency ban applies.
-   - `apps/arbiter` is client-only (no server): it may use `@suite/auth-core`, but **MUST NEVER** import `@suite/db`.
+   - `apps/arbiter` is a hybrid web+API app: `apps/arbiter/src/server/**` may import `@suite/auth-core` and `@suite/db`; `apps/arbiter/src/web/**` and `apps/arbiter/src/shared/**` may import `@suite/auth-core` but **MUST NEVER** import `@suite/db`.
+   - The Arbiter PWA remains installable; only reads may be served from its local snapshot cache while offline. Every write requires the Postgres-backed API.
    - `apps/seconds` is a hybrid web+API app: `apps/seconds/src/server/**` may import `@suite/auth-core` and `@suite/db`; `apps/seconds/src/web/**` may import `@suite/auth-core` but **MUST NEVER** import `@suite/db`.
    - Neither app bundles analytics/telemetry — self-hosted software phones nothing home. Read-only `GET` pulls (for example, `@suite/ui`'s `pullReadOnlyFromService`) remain the supported path for client-side sync.
 3. **Invite-Only Identity (`apps/id`):**
@@ -39,10 +40,6 @@ flowchart TD
         kibitz["apps/kibitz"]
     end
 
-    subgraph OfflinePWAs["Client-Only Offline PWA"]
-        arbiter["apps/arbiter"]
-    end
-
     subgraph ClientFirst["Client-First SPA"]
         scribe["apps/scribe"]
         scribePub["apps/scribe/src/publish"]
@@ -52,6 +49,7 @@ flowchart TD
         id["apps/id (server + web)"]
         lecture["apps/lecture (server + web)"]
         hall["apps/hall (server + web)"]
+        arbiter["apps/arbiter (server + web)"]
         seconds["apps/seconds (server + web)"]
     end
 
@@ -72,7 +70,7 @@ flowchart TD
     end
 
     kibitz --> ui
-    arbiter --> chessCore & boardUi & printKit & ui
+    arbiter --> chessCore & boardUi & printKit & ui & authCore & db
     seconds --> chessCore & boardUi & printKit & ui & authCore & db
     scribe --> chessCore & pgna & boardUi & ui
     scribePub --> authCore
@@ -104,12 +102,13 @@ Boundaries are enforced in `eslint.config.mjs` and verified automatically in CI 
 
 ---
 
-## 4. Hybrid App Convention (`id`, `lecture`, `hall`, `seconds`)
+## 4. Hybrid App Convention (`id`, `lecture`, `hall`, `arbiter`, `seconds`)
 
 Each hybrid app lives in a single workspace package under `apps/<name>/`:
 
 - `src/server/` — Node.js 22 + Hono (+ `ws` in `hall`), checked by `tsconfig.server.json` (`@suite/tsconfig/node-service.json`), compiled to `dist-server/`.
 - `src/web/` — Vite + React 19 + Tailwind CSS v4, checked by `tsconfig.web.json` (`@suite/tsconfig/react-app.json`), compiled to `dist-web/`.
+- `src/shared/` — isomorphic DTOs and pure helpers usable by both layers (no React, no DOM, no `@suite/db`), checked by `tsconfig.server.json`.
 - `index.html` at the app root points to `/src/web/main.tsx`.
 
 ---
@@ -123,5 +122,5 @@ Each hybrid app lives in a single workspace package under `apps/<name>/`:
 | `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)   |
 | `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token            |
 | `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)     |
-| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |           —           | Optional (KibitzID sync)    |
+| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |        `4005`         | Yes (admin / head coach / assistant) |
 | `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments) |

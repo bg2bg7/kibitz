@@ -67,12 +67,13 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   {
     id: "arbiter",
     name: "Arbiter",
-    tagline: "Offline Club & Tournament Manager",
+    tagline: "Club Roster & Tournament Manager",
     description:
-      "Manage rosters, Swiss pairings, and club standings on-device with IndexedDB storage and JSON backups.",
+      "Manage club rosters and staff with coach-managed players and read-only assistant access.",
     subdomain: "arbiter",
     devPort: 5175,
-    status: "coming-soon",
+    apiPort: 4005,
+    status: "available",
     privacyBadge: "Self-Hosted · Offline-Capable",
     envVar: "VITE_ARBITER_URL",
   },
@@ -104,13 +105,14 @@ export const SUITE_SERVICES: readonly SuiteServiceInfo[] = [
   },
 ] as const;
 
-export type SuiteApiServiceId = "id" | "lecture" | "hall" | "seconds";
+export type SuiteApiServiceId = "id" | "lecture" | "hall" | "seconds" | "arbiter";
 
 const API_SERVICE_CONFIG: Record<SuiteApiServiceId, { port: number; envVar: string }> = {
   id: { port: 4001, envVar: "VITE_ID_API_URL" },
   lecture: { port: 4002, envVar: "VITE_LECTURE_API_URL" },
   hall: { port: 4003, envVar: "VITE_HALL_API_URL" },
   seconds: { port: 4004, envVar: "VITE_SECONDS_API_URL" },
+  arbiter: { port: 4005, envVar: "VITE_ARBITER_API_URL" },
 };
 
 const KNOWN_SUBDOMAINS = new Set(["www", ...SUITE_SERVICES.map((service) => service.subdomain)]);
@@ -190,8 +192,8 @@ export function resolveServiceUrl(
 }
 
 /**
- * Resolves the backend API base URL for hybrid services (`id`, `lecture`, `hall`).
- * Uses `VITE_*_API_URL` overrides first, localhost dev ports (`4001`–`4003`) locally,
+ * Resolves the backend API base URL for hybrid services (`id`, `lecture`, `hall`, `seconds`, `arbiter`).
+ * Uses `VITE_*_API_URL` overrides first, localhost dev ports (`4001`–`4005`) locally,
  * and `<service>.<rootDomain>` in production.
  */
 export function resolveApiUrl(

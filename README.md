@@ -89,7 +89,7 @@ Keeping the exported entrypoints aligned with `packages/pgna/package.json`:
 - `apps/lecture` — Moderated `.pgna` lecture library, public primers, assignments (`:4002` / `:5172`)
 - `apps/hall` — Private scheduled club tournament WS server + minimal client (`:4003` / `:5173`)
 - `apps/scribe` — Client-first PGNA v1.0 authoring studio (`:5174`)
-- `apps/arbiter` — Offline-capable, self-hosted club & tournament manager PWA (`:5175`)
+- `apps/arbiter` — Server-backed club roster & tournament manager with coach/assistant access (`:4005` / `:5175`)
 - `apps/seconds` — Assigned PGNA workbook viewer, two-up notation scoresheet PDFs, offline-capable PWA (`:4004` / `:5176`)
 - `packages/*` — `@suite/tsconfig`, `@suite/chess-core`, `@suite/pgna`, `@suite/board-ui`, `@suite/print-kit`, `@suite/auth-core`, `@suite/db`, `@suite/ui`
 
