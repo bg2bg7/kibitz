@@ -566,7 +566,7 @@ export function parseNodeComments(
         return " ";
       })
       .replace(/[ \t]+/g, " ")
-      .replace(/\s*\n\s*/g, "\n")
+      .replace(/[ \t]*\n[ \t]*/g, "\n")
       .trim();
 
     if (proseWithoutTags.length > 0) {

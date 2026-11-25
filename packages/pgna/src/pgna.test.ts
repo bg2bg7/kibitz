@@ -1182,4 +1182,29 @@ describe("@suite/pgna Phase 3 spec compliance fixes", () => {
     subPlayer.play();
     expect(subPlayer.getSnapshot().audioTimeMs).toBe(500);
   });
+
+  it("rejects prototype-polluting archive paths and ignores inherited subtitle keys safely", () => {
+    expect(isSafeArchivePath("__proto__")).toBe(false);
+    expect(isSafeArchivePath("subtitles/__proto__/en.vtt")).toBe(false);
+    expect(isSafeArchivePath("constructor")).toBe(false);
+    expect(isSafeArchivePath("prototype")).toBe(false);
+
+    const manifest = makeBaseManifest({
+      clips: {
+        c1: {
+          id: "c1",
+          path: "audio/c1.mp3",
+          mimeType: "audio/mpeg",
+          durationMs: 2000,
+          subtitles: { en: "toString" },
+        },
+      },
+    });
+    const compiled = compilePgna({
+      manifest,
+      pgnText: "1. e4 { [%audio c1] } *",
+      subtitlesByPath: {},
+    });
+    expect(compiled.mergedSubtitlesVtt).toEqual({});
+  });
 });

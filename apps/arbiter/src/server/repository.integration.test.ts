@@ -287,14 +287,14 @@ describe.skipIf(!adminUrl)("@suite/arbiter postgres repository", () => {
       group: "KNIGHTS",
     });
 
-    const played = await insertTournament(handle, adminId, `Played ${suffix}`, "finished");
+    const played = await insertTournament(handle, coachId, `Played ${suffix}`, "finished");
     await insertTournamentGame(handle, played, 1, adaUser, outsiderUser, "1-0");
-    const unrelated = await insertTournament(handle, adminId, `Unrelated ${suffix}`, "finished");
+    const unrelated = await insertTournament(handle, coachId, `Unrelated ${suffix}`, "finished");
     await insertTournamentGame(handle, unrelated, 1, outsiderUser, outsiderUser, "0-1");
-    const scheduled = await insertTournament(handle, adminId, `Scheduled ${suffix}`, "scheduled");
+    const scheduled = await insertTournament(handle, coachId, `Scheduled ${suffix}`, "scheduled");
     await insertTournamentGame(handle, scheduled, 1, adaUser, outsiderUser, "1-0");
 
-    const tournament = await repository.getHallTournament(played);
+    const tournament = await repository.getHallTournamentForClub(club.id, played);
     expect(tournament).toMatchObject({ id: played, title: `Played ${suffix}`, status: "finished" });
     expect(tournament?.games).toHaveLength(1);
     expect(tournament?.games[0]).toMatchObject({
@@ -303,7 +303,7 @@ describe.skipIf(!adminUrl)("@suite/arbiter postgres repository", () => {
       blackHandle: `outsider_${suffix}`,
       result: "1-0",
     });
-    expect(await repository.getHallTournament(randomUUID())).toBeNull();
+    expect(await repository.getHallTournamentForClub(club.id, randomUUID())).toBeNull();
 
     const scoped = await repository.listHallTournamentsForClub(club.id);
     expect(scoped.map((entry) => entry.id)).toEqual([played]);

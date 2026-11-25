@@ -612,8 +612,7 @@ describe("@suite/lecture server", () => {
       headers: { cookie: `kibitz_session=${coachToken}`, origin: ORIGIN },
       body: formFor(bytes, { programId: UNKNOWN_PROGRAM_ID }),
     });
-    expect(unknownProgram.status).toBe(400);
-    expect(await unknownProgram.json()).toEqual({ error: "Unknown program." });
+    expect(unknownProgram.status).toBe(403);
 
     const malformedProgram = await app.request("/api/studies", {
       method: "POST",
@@ -780,5 +779,60 @@ describe("@suite/lecture server", () => {
     const unpacked = await unpackPgnaArchive(new Uint8Array(await archiveRes.arrayBuffer()));
     expect(unpacked.manifest.title).toContain("Italian Game Essentials");
     expect(unpacked.timeline.entries.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lets moderators inspect pending public studies and re-queues approved public studies when owners edit metadata", async () => {
+    const { repository, objectStore, app, coachToken, moderatorToken, studentToken } = await setup();
+    const bytes = await createSamplePgnaBytes("Endgame Principles");
+
+    const upload = await app.request("/api/studies", {
+      method: "POST",
+      headers: { cookie: `kibitz_session=${coachToken}`, origin: ORIGIN },
+      body: formFor(bytes, {
+        title: "Endgame Principles",
+        visibility: "public_moderated",
+      }),
+    });
+    expect(upload.status).toBe(201);
+    const { id } = (await upload.json()) as { id: string };
+
+    const modRead = await app.request(`/api/studies/${id}`, {
+      headers: { cookie: `kibitz_session=${moderatorToken}` },
+    });
+    expect(modRead.status).toBe(200);
+
+    const approve = await app.request(`/api/studies/${id}/moderation`, {
+      method: "PATCH",
+      headers: {
+        cookie: `kibitz_session=${moderatorToken}`,
+        "content-type": "application/json",
+        origin: ORIGIN,
+      },
+      body: JSON.stringify({ status: "approved" }),
+    });
+    expect(approve.status).toBe(200);
+
+    const editMetadata = await app.request(`/api/studies/${id}`, {
+      method: "PATCH",
+      headers: {
+        cookie: `kibitz_session=${coachToken}`,
+        "content-type": "application/json",
+        origin: ORIGIN,
+      },
+      body: JSON.stringify({ title: "Unmoderated Edited Title" }),
+    });
+    expect(editMetadata.status).toBe(200);
+    const updatedBody = (await editMetadata.json()) as {
+      study: { moderationStatus: string };
+    };
+    expect(updatedBody.study.moderationStatus).toBe("pending");
+
+    const studentAfterEdit = await app.request(`/api/studies/${id}`, {
+      headers: { cookie: `kibitz_session=${studentToken}` },
+    });
+    expect(studentAfterEdit.status).toBe(404);
+
+    // Ensure repository + objectStore stay healthy
+    expect(await objectStore.get((await repository.getStudyById(id))!.pgnaObjectKey)).not.toBeNull();
   });
 });

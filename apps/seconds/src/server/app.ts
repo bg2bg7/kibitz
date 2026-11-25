@@ -24,6 +24,8 @@ export interface AssignedWorkbookDto {
   title: string;
   description: string;
   coachHandle: string;
+  coachActive: boolean;
+  materialAccessible: boolean;
   dueAt: string | null;
   completedAt: string | null;
   studentEmoji: StudentEmoji | null;
@@ -42,8 +44,10 @@ function toAssignedWorkbookDto(record: AssignmentRecord): AssignedWorkbookDto {
     assignmentId: record.assignmentId,
     studyId: record.studyId,
     title: record.title,
-    description: record.description,
+    description: record.materialAccessible ? record.description : "",
     coachHandle: record.coachHandle,
+    coachActive: record.coachActive,
+    materialAccessible: record.materialAccessible,
     dueAt: record.dueAt,
     completedAt: record.completedAt,
     studentEmoji: record.studentEmoji,

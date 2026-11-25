@@ -39,10 +39,6 @@ interface ClubLoad {
   cacheable: boolean;
 }
 
-function isOffline(): boolean {
-  return typeof navigator !== "undefined" && navigator.onLine === false;
-}
-
 function pickActiveId(clubs: Club[], preferred: string | null): string | null {
   if (preferred !== null && clubs.some((club) => club.id === preferred)) return preferred;
   return clubs[0]?.id ?? null;
@@ -130,23 +126,6 @@ export function ArbiterProvider({
       if (session.authenticated && session.user) {
         setSessionUserState(session.user);
         return;
-      }
-
-      if (isOffline()) {
-        const cached = await loadClubCache().catch(() => null);
-        if (cancelled) return;
-        if (cached) {
-          setLoad({
-            sub: null,
-            clubs: cached.clubs,
-            source: "cache",
-            notice: OFFLINE_NOTICE,
-            error: null,
-            cacheable: false,
-          });
-          setActiveClubId(cached.clubs[0]?.id ?? null);
-          return;
-        }
       }
 
       setSessionUserState(null);
@@ -242,7 +221,7 @@ export function ArbiterProvider({
     if (user !== null) return;
     setLoad(signedOutLoad());
     setActiveClubId(null);
-    if (!isOffline()) void clearClubCache().catch(() => undefined);
+    void clearClubCache().catch(() => undefined);
   }, []);
 
   const selectClub = useCallback(

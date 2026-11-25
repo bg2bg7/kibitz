@@ -12,6 +12,7 @@ export interface PraxisConfigInput {
 export interface AssignedDrill extends PraxisConfigInput {
   id: string;
   coachHandle: string;
+  coachActive?: boolean;
   completedAt: string | null;
   bestScore: number | null;
   createdAt: string;

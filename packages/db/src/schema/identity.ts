@@ -45,7 +45,7 @@ export const invites = pgTable("invites", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   assignedRole: userRoleEnum("assigned_role").notNull(),
-  programId: uuid("program_id").references(() => programs.id, { onDelete: "set null" }),
+  programId: uuid("program_id").references(() => programs.id, { onDelete: "cascade" }),
   maxUses: integer("max_uses").notNull().default(1),
   usedCount: integer("used_count").notNull().default(0),
   expiresAt: timestamp("expires_at", { withTimezone: true }),

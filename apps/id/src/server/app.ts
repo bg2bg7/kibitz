@@ -224,6 +224,17 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
       return c.json({ error: firstIssue }, 400);
     }
 
+    const inviteStatus = await repository.checkInviteCode(parsed.data.inviteCode);
+    if (inviteStatus === "invite_expired") {
+      return c.json({ error: "This invite code has expired." }, 400);
+    }
+    if (inviteStatus === "invite_exhausted") {
+      return c.json({ error: "This invite code has reached its maximum uses." }, 400);
+    }
+    if (inviteStatus === "invalid_invite") {
+      return c.json({ error: "Invalid invite code." }, 400);
+    }
+
     const passwordHash = await hashPassword(parsed.data.password, bcryptCost);
     const result = await repository.redeemInviteAndCreateUser({
       inviteCode: parsed.data.inviteCode,
@@ -292,17 +303,17 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
 
     const programId = parsed.data.programId ?? null;
     if (programId) {
-      if (!(await repository.programExists(programId))) {
-        return c.json({ error: "Unknown program." }, 400);
-      }
       if (session.role !== "admin") {
         const membership = await repository.findProgramMembership(session.sub, programId);
-        if (!membership) {
+        if (!membership || (membership.role !== "director" && membership.role !== "coach")) {
           return c.json(
             { error: "Only admins can issue invites for programs they do not belong to." },
             403,
           );
         }
+      }
+      if (!(await repository.programExists(programId))) {
+        return c.json({ error: "Unknown program." }, 400);
       }
     }
 
@@ -379,6 +390,9 @@ export function createIdApp(options: CreateIdAppOptions = {}) {
       return c.json({ error: "Authentication required." }, 401);
     }
     const peerUserId = c.req.param("peerUserId");
+    if (!z.string().uuid().safeParse(peerUserId).success) {
+      return c.json({ error: "Invalid peer user ID." }, 400);
+    }
     const revoked = await repository.revokeActiveLink(session.sub, peerUserId);
     if (!revoked) {
       return c.json({ error: "Active link not found." }, 404);

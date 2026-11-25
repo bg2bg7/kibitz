@@ -12,6 +12,8 @@ export interface AssignedWorkbook {
   title: string;
   description: string;
   coachHandle: string;
+  coachActive?: boolean;
+  materialAccessible?: boolean;
   dueAt: string | null;
   completedAt: string | null;
   studentEmoji: CuratedStudentEmojiId | null;

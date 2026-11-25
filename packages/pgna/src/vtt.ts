@@ -115,8 +115,11 @@ export function mergeTimelineSubtitles(
       if (!isValidSubtitleLang(lang)) {
         continue;
       }
+      if (!Object.hasOwn(subtitlesByPath, subPath)) {
+        continue;
+      }
       const rawVtt = subtitlesByPath[subPath];
-      if (rawVtt === undefined) {
+      if (typeof rawVtt !== "string") {
         continue;
       }
 

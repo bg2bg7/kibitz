@@ -12,7 +12,8 @@ This document defines the workspace dependency graph, self-hosting and student-s
    - Resellers and multi-school organizations therefore run a single instance that serves all of their tenants.
 2. **Offline-Capable PWAs (`apps/arbiter`, `apps/seconds`):**
    - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`) that follow the same architectural rules as every other workspace app — no special dependency ban applies.
-   - The Arbiter PWA remains installable; only reads may be served from its local snapshot cache while offline. Every write requires the Postgres-backed API.
+   - The Arbiter PWA remains installable; only reads for an authenticated session may be served from its local snapshot cache while offline (unauthenticated offline cache fallback is disabled and sign-out always clears IndexedDB to protect shared school computers). Every write requires the Postgres-backed API.
+   - Arbiter club rosters (`club_players.full_name` and optional `kibitz_id`) are school/club-managed roster records accessible only to admins, the club's head coach, and assigned assistants (never to student accounts), whereas `users` in KibitzID remains strictly pseudonymous.
    - Neither app bundles analytics/telemetry — self-hosted software phones nothing home. Read-only `GET` pulls (for example, `@suite/ui`'s `pullReadOnlyFromService`) remain the supported path for client-side sync.
 3. **Invite-Only Identity (`apps/id`):**
    - Public open registration does not exist. All accounts are created via single-use or quota-limited invite codes.
@@ -20,7 +21,7 @@ This document defines the workspace dependency graph, self-hosting and student-s
 4. **Double-Blind Coach-Student Linking (`apps/id`, `@suite/auth-core`):**
    - Students may link to multiple coaches simultaneously.
    - `POST /links/intent` accepts a handle and **always** returns an identical HTTP `202` generic body regardless of whether the target handle exists or whether a mutual link activated. Zero notifications are emitted.
-   - Effective student library access is the union of all active (non-revoked) coach links, school/program memberships, and public moderated studies.
+   - Effective student library access is the union of all active (non-revoked) coach links, school/program memberships, and public moderated studies. When a coach-student link is revoked, the student loses access to that coach's private/coach-only material, while historical assignment records remain visible in `seconds` and `praxis` with a toggle to hide items from former coaches.
 5. **Student Interaction Restrictions (`apps/lecture`, `apps/hall`, `@suite/ui`):**
    - Student accounts have no free-text chat, no DMs, and no public profiles.
    - Student feedback is restricted to `<EmojiReactionBar />` (backed by the fixed `student_emoji` PostgreSQL enum).
@@ -140,7 +141,7 @@ All hybrid API servers build on `@suite/server-kit` rather than reimplementing H
 | `apps/kibitz`  | `<domain>`           |    `5170`     |           —           | Optional (top-menu sign-in)           |
 | `apps/id`      | `id.<domain>`        |    `5171`     |        `4001`         | Core Auth Service                     |
 | `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)             |
-| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token                      |
+| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes (KibitzID session)                |
 | `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)               |
 | `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |        `4005`         | Yes (admin / head coach / assistant)  |
 | `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments)    |

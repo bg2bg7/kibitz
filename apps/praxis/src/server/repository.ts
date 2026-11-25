@@ -49,6 +49,7 @@ export interface StudentAssignmentRecord extends PraxisConfig {
   coachUserId: string;
   studentUserId: string;
   coachHandle: string;
+  coachActive: boolean;
   completedAt: string | null;
   bestScore: number | null;
   createdAt: string;
@@ -190,6 +191,7 @@ export class InMemoryPraxisRepository implements PraxisRepository {
           coachUserId: assignment.coachUserId,
           studentUserId: assignment.studentUserId,
           coachHandle: this.coachHandles.get(assignment.id) ?? user?.handle ?? "",
+          coachActive: this.links.has(`${assignment.coachUserId}:${assignment.studentUserId}`),
           timeLimitSeconds: assignment.timeLimitSeconds,
           orientation: assignment.orientation,
           piecesVisible: assignment.piecesVisible,
@@ -226,6 +228,7 @@ export class InMemoryPraxisRepository implements PraxisRepository {
       coachUserId: assignment.coachUserId,
       studentUserId: assignment.studentUserId,
       coachHandle: this.coachHandles.get(assignment.id) ?? coach?.handle ?? "",
+      coachActive: this.links.has(`${assignment.coachUserId}:${assignment.studentUserId}`),
       timeLimitSeconds: assignment.timeLimitSeconds,
       orientation: assignment.orientation,
       piecesVisible: assignment.piecesVisible,
@@ -365,30 +368,43 @@ export class PostgresPraxisRepository implements PraxisRepository {
   }
 
   async listAssignmentsForStudent(studentUserId: string): Promise<StudentAssignmentRecord[]> {
-    const rows = await this.db
-      .select({
-        id: praxisAssignments.id,
-        coachUserId: praxisAssignments.coachUserId,
-        studentUserId: praxisAssignments.studentUserId,
-        timeLimitSeconds: praxisAssignments.timeLimitSeconds,
-        orientation: praxisAssignments.orientation,
-        piecesVisible: praxisAssignments.piecesVisible,
-        helperMarkers: praxisAssignments.helperMarkers,
-        completedAt: praxisAssignments.completedAt,
-        createdAt: praxisAssignments.createdAt,
-        coachHandle: users.handle,
-      })
-      .from(praxisAssignments)
-      .innerJoin(users, eq(praxisAssignments.coachUserId, users.id))
-      .where(eq(praxisAssignments.studentUserId, studentUserId))
-      .orderBy(desc(praxisAssignments.createdAt));
+    const [activeLinks, rows] = await Promise.all([
+      this.db
+        .select({ coachUserId: coachStudentLinks.coachUserId })
+        .from(coachStudentLinks)
+        .where(
+          and(
+            eq(coachStudentLinks.studentUserId, studentUserId),
+            isNull(coachStudentLinks.revokedAt),
+          ),
+        ),
+      this.db
+        .select({
+          id: praxisAssignments.id,
+          coachUserId: praxisAssignments.coachUserId,
+          studentUserId: praxisAssignments.studentUserId,
+          timeLimitSeconds: praxisAssignments.timeLimitSeconds,
+          orientation: praxisAssignments.orientation,
+          piecesVisible: praxisAssignments.piecesVisible,
+          helperMarkers: praxisAssignments.helperMarkers,
+          completedAt: praxisAssignments.completedAt,
+          createdAt: praxisAssignments.createdAt,
+          coachHandle: users.handle,
+        })
+        .from(praxisAssignments)
+        .innerJoin(users, eq(praxisAssignments.coachUserId, users.id))
+        .where(eq(praxisAssignments.studentUserId, studentUserId))
+        .orderBy(desc(praxisAssignments.createdAt)),
+    ]);
 
+    const activeCoachIds = new Set(activeLinks.map((link) => link.coachUserId));
     const bestScores = await this.bestScoresFor(rows.map((row) => row.id));
     return rows.map((row) => ({
       id: row.id,
       coachUserId: row.coachUserId,
       studentUserId: row.studentUserId,
       coachHandle: row.coachHandle,
+      coachActive: activeCoachIds.has(row.coachUserId),
       timeLimitSeconds: row.timeLimitSeconds,
       orientation: row.orientation,
       piecesVisible: row.piecesVisible,
@@ -464,12 +480,26 @@ export class PostgresPraxisRepository implements PraxisRepository {
       return null;
     }
 
-    const bestScores = await this.bestScoresFor([row.id]);
+    const [bestScores, activeLink] = await Promise.all([
+      this.bestScoresFor([row.id]),
+      this.db
+        .select({ coachUserId: coachStudentLinks.coachUserId })
+        .from(coachStudentLinks)
+        .where(
+          and(
+            eq(coachStudentLinks.coachUserId, row.coachUserId),
+            eq(coachStudentLinks.studentUserId, studentUserId),
+            isNull(coachStudentLinks.revokedAt),
+          ),
+        )
+        .limit(1),
+    ]);
     return {
       id: row.id,
       coachUserId: row.coachUserId,
       studentUserId: row.studentUserId,
       coachHandle: row.coachHandle,
+      coachActive: activeLink.length > 0,
       timeLimitSeconds: row.timeLimitSeconds,
       orientation: row.orientation,
       piecesVisible: row.piecesVisible,

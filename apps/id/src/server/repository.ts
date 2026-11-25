@@ -75,6 +75,9 @@ export interface IdentityRepository {
     expiresAt?: Date | null;
   }): Promise<InviteRecord>;
   listInvites(filter?: { createdByUserId?: string }): Promise<InviteRecord[]>;
+  checkInviteCode(
+    inviteCode: string,
+  ): Promise<"ok" | "invalid_invite" | "invite_expired" | "invite_exhausted">;
   redeemInviteAndCreateUser(input: {
     inviteCode: string;
     handle: string;
@@ -258,6 +261,23 @@ export class PostgresIdentityRepository implements IdentityRepository {
     }));
   }
 
+  async checkInviteCode(
+    inviteCode: string,
+  ): Promise<"ok" | "invalid_invite" | "invite_expired" | "invite_exhausted"> {
+    const code = inviteCode.trim();
+    const [invite] = await this.db.select().from(invites).where(eq(invites.code, code)).limit(1);
+    if (!invite) {
+      return "invalid_invite";
+    }
+    if (invite.expiresAt && invite.expiresAt <= new Date()) {
+      return "invite_expired";
+    }
+    if (invite.usedCount >= invite.maxUses) {
+      return "invite_exhausted";
+    }
+    return "ok";
+  }
+
   async redeemInviteAndCreateUser(input: {
     inviteCode: string;
     handle: string;
@@ -268,16 +288,6 @@ export class PostgresIdentityRepository implements IdentityRepository {
     const normalized = normalizeHandle(cleanHandle);
 
     return this.db.transaction(async (tx) => {
-      const [existingUser] = await tx
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(${users.handle}) = ${normalized}`)
-        .limit(1);
-
-      if (existingUser) {
-        return { ok: false, code: "handle_taken" } as const;
-      }
-
       const [invite] = await tx.select().from(invites).where(eq(invites.code, code)).limit(1);
       if (!invite) {
         return { ok: false, code: "invalid_invite" } as const;
@@ -289,6 +299,16 @@ export class PostgresIdentityRepository implements IdentityRepository {
       }
       if (invite.usedCount >= invite.maxUses) {
         return { ok: false, code: "invite_exhausted" } as const;
+      }
+
+      const [existingUser] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.handle}) = ${normalized}`)
+        .limit(1);
+
+      if (existingUser) {
+        return { ok: false, code: "handle_taken" } as const;
       }
 
       // Atomic conditional increment prevents concurrent over-redemption.
@@ -548,7 +568,11 @@ export class InMemoryIdentityRepository implements IdentityRepository {
     };
     this.usersById.set(record.id, record);
     for (const programId of input.programIds ?? []) {
-      this.seedProgramMembership(programId, record.id, "student");
+      this.seedProgramMembership(
+        programId,
+        record.id,
+        input.role === "student" ? "student" : "coach",
+      );
     }
     return record;
   }
@@ -623,16 +647,27 @@ export class InMemoryIdentityRepository implements IdentityRepository {
       .map((inv) => ({ ...inv }));
   }
 
+  async checkInviteCode(
+    inviteCode: string,
+  ): Promise<"ok" | "invalid_invite" | "invite_expired" | "invite_exhausted"> {
+    const invite = this.invitesByCode.get(inviteCode.trim());
+    if (!invite) {
+      return "invalid_invite";
+    }
+    if (invite.expiresAt && new Date(invite.expiresAt) <= new Date()) {
+      return "invite_expired";
+    }
+    if (invite.usedCount >= invite.maxUses) {
+      return "invite_exhausted";
+    }
+    return "ok";
+  }
+
   async redeemInviteAndCreateUser(input: {
     inviteCode: string;
     handle: string;
     passwordHash: string;
   }): Promise<RedeemInviteResult> {
-    const existing = await this.findUserByHandle(input.handle);
-    if (existing) {
-      return { ok: false, code: "handle_taken" };
-    }
-
     const invite = this.invitesByCode.get(input.inviteCode.trim());
     if (!invite) {
       return { ok: false, code: "invalid_invite" };
@@ -642,6 +677,11 @@ export class InMemoryIdentityRepository implements IdentityRepository {
     }
     if (invite.usedCount >= invite.maxUses) {
       return { ok: false, code: "invite_exhausted" };
+    }
+
+    const existing = await this.findUserByHandle(input.handle);
+    if (existing) {
+      return { ok: false, code: "handle_taken" };
     }
 
     invite.usedCount += 1;

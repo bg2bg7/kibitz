@@ -414,10 +414,20 @@ describe("@suite/id server", () => {
       { assignedRole: "student", maxUses: 1, programId: unknownProgramId },
       { cookie: coachCookie },
     );
-    expect(unknownProgram.status).toBe(400);
-    expect(await unknownProgram.json()).toEqual({ error: "Unknown program." });
+    expect(unknownProgram.status).toBe(403);
+    expect(await unknownProgram.json()).toEqual({
+      error: "Only admins can issue invites for programs they do not belong to.",
+    });
 
     const adminCookie = await loginAdmin(app);
+    const adminUnknownProgram = await postJson(
+      app,
+      "/invites",
+      { assignedRole: "student", maxUses: 1, programId: unknownProgramId },
+      { cookie: adminCookie },
+    );
+    expect(adminUnknownProgram.status).toBe(400);
+    expect(await adminUnknownProgram.json()).toEqual({ error: "Unknown program." });
     const adminInvite = await postJson(
       app,
       "/invites",
@@ -533,5 +543,24 @@ describe("@suite/id server", () => {
       body: JSON.stringify({ assignedRole: "student", maxUses: 1 }),
     });
     expect(bearer.status).toBe(201);
+  });
+
+  it("does not leak existing handles when registering with an invalid invite code and validates link UUIDs", async () => {
+    const { app } = await setupTestIdApp();
+
+    const probeExisting = await postJson(app, "/auth/register", {
+      inviteCode: "KBZ-BOGUS-CODE",
+      handle: "admin",
+      password: "a-valid-long-password",
+    });
+    expect(probeExisting.status).toBe(400);
+    expect(await probeExisting.json()).toEqual({ error: "Invalid invite code." });
+
+    const adminCookie = await loginAdmin(app);
+    const badPeer = await app.request("/links/not-a-uuid", {
+      method: "DELETE",
+      headers: { cookie: adminCookie, origin: ORIGIN },
+    });
+    expect(badPeer.status).toBe(400);
   });
 });

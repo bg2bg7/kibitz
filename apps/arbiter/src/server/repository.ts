@@ -44,6 +44,7 @@ export interface CreateClubInput {
   name: string;
   coachUserId: string;
   createdByUserId: string;
+  programId?: string | null;
 }
 
 export interface UpdateClubInput {
@@ -101,8 +102,12 @@ export interface ArbiterRepository {
   updatePlayer(input: UpdatePlayerInput): Promise<Player | null>;
   deletePlayer(clubId: string, playerId: string): Promise<boolean>;
   listRatingGames(clubId: string): Promise<RatingGameRecord[]>;
-  getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null>;
-  listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]>;
+  getHallTournamentForClub(
+    clubId: string,
+    tournamentId: string,
+    isAdmin?: boolean,
+  ): Promise<HallTournamentRecord | null>;
+  listHallTournamentsForClub(clubId: string, isAdmin?: boolean): Promise<HallTournamentRecord[]>;
   rateGames(input: RateGamesInput): Promise<RateGamesResult>;
 }
 
@@ -440,11 +445,37 @@ export class PostgresArbiterRepository implements ArbiterRepository {
     return rows.map(toRatingGame);
   }
 
-  async getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null> {
+  async getHallTournamentForClub(
+    clubId: string,
+    tournamentId: string,
+    isAdmin = false,
+  ): Promise<HallTournamentRecord | null> {
+    const [clubRow] = await this.db
+      .select({ coachUserId: clubs.coachUserId, programId: clubs.programId })
+      .from(clubs)
+      .where(eq(clubs.id, clubId))
+      .limit(1);
+    if (!clubRow) return null;
+
+    const scopeClause = isAdmin
+      ? eq(tournaments.id, tournamentId)
+      : clubRow.programId !== null
+        ? and(
+            eq(tournaments.id, tournamentId),
+            or(
+              eq(tournaments.organizerUserId, clubRow.coachUserId),
+              eq(tournaments.programId, clubRow.programId),
+            ),
+          )
+        : and(
+            eq(tournaments.id, tournamentId),
+            eq(tournaments.organizerUserId, clubRow.coachUserId),
+          );
+
     const tournamentRows = await this.db
       .select({ id: tournaments.id, title: tournaments.title, status: tournaments.status })
       .from(tournaments)
-      .where(eq(tournaments.id, tournamentId))
+      .where(scopeClause)
       .limit(1);
     const tournament = tournamentRows[0];
     if (!tournament) return null;
@@ -485,7 +516,17 @@ export class PostgresArbiterRepository implements ArbiterRepository {
     };
   }
 
-  async listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]> {
+  async listHallTournamentsForClub(
+    clubId: string,
+    isAdmin = false,
+  ): Promise<HallTournamentRecord[]> {
+    const [clubRow] = await this.db
+      .select({ coachUserId: clubs.coachUserId, programId: clubs.programId })
+      .from(clubs)
+      .where(eq(clubs.id, clubId))
+      .limit(1);
+    if (!clubRow) return [];
+
     const rosterRows = await this.db
       .select({ kibitzId: clubPlayers.kibitzId })
       .from(clubPlayers)
@@ -495,23 +536,79 @@ export class PostgresArbiterRepository implements ArbiterRepository {
     );
     if (wanted.size === 0) return [];
 
-    const tournamentRows = await this.db
-      .select({ id: tournaments.id })
-      .from(tournaments)
-      .where(eq(tournaments.status, "finished"))
-      .orderBy(desc(tournaments.createdAt));
+    const scopeClause = isAdmin
+      ? eq(tournaments.status, "finished")
+      : clubRow.programId !== null
+        ? and(
+            eq(tournaments.status, "finished"),
+            or(
+              eq(tournaments.organizerUserId, clubRow.coachUserId),
+              eq(tournaments.programId, clubRow.programId),
+            ),
+          )
+        : and(
+            eq(tournaments.status, "finished"),
+            eq(tournaments.organizerUserId, clubRow.coachUserId),
+          );
 
-    const loaded = await Promise.all(
-      tournamentRows.map((row) => this.getHallTournament(row.id)),
+    const tournamentRows = await this.db
+      .select({ id: tournaments.id, title: tournaments.title, status: tournaments.status })
+      .from(tournaments)
+      .where(scopeClause)
+      .orderBy(desc(tournaments.createdAt))
+      .limit(100);
+    if (tournamentRows.length === 0) return [];
+
+    const tournamentIds = tournamentRows.map((row) => row.id);
+    const allGameRows = await this.db
+      .select({
+        id: tournamentGames.id,
+        tournamentId: tournamentGames.tournamentId,
+        round: tournamentGames.round,
+        whiteUserId: tournamentGames.whiteUserId,
+        blackUserId: tournamentGames.blackUserId,
+        result: tournamentGames.result,
+      })
+      .from(tournamentGames)
+      .where(inArray(tournamentGames.tournamentId, tournamentIds))
+      .orderBy(
+        asc(tournamentGames.round),
+        asc(tournamentGames.startedAt),
+        asc(tournamentGames.id),
+      );
+
+    const handles = await this.handlesById(
+      allGameRows.flatMap((row) =>
+        [row.whiteUserId, row.blackUserId].filter((id): id is string => id !== null),
+      ),
     );
-    return loaded.filter(
-      (tournament): tournament is HallTournamentRecord =>
-        tournament !== null &&
-        tournament.games.some(
-          (game) =>
-            (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
-            (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
-        ),
+
+    const gamesByTournament = new Map<string, HallTournamentRecord["games"]>();
+    for (const row of allGameRows) {
+      const list = gamesByTournament.get(row.tournamentId) ?? [];
+      list.push({
+        id: row.id,
+        round: row.round,
+        whiteHandle: row.whiteUserId ? (handles.get(row.whiteUserId) ?? null) : null,
+        blackHandle: row.blackUserId ? (handles.get(row.blackUserId) ?? null) : null,
+        result: row.result,
+      });
+      gamesByTournament.set(row.tournamentId, list);
+    }
+
+    const loaded: HallTournamentRecord[] = tournamentRows.map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      games: gamesByTournament.get(t.id) ?? [],
+    }));
+
+    return loaded.filter((tournament) =>
+      tournament.games.some(
+        (game) =>
+          (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
+          (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
+      ),
     );
   }
 
@@ -631,10 +728,16 @@ export class PostgresArbiterRepository implements ArbiterRepository {
 interface MemoryClub {
   id: string;
   name: string;
+  programId: string | null;
   coachUserId: string;
   createdByUserId: string;
   createdAt: string;
   updatedAt: string;
+}
+
+interface MemoryHallTournament extends HallTournamentRecord {
+  organizerUserId: string | null;
+  programId: string | null;
 }
 
 interface MemoryPlayer extends Player {
@@ -654,7 +757,7 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
   private readonly assistantRows = new Map<string, MemoryAssistant>();
   private readonly playerRows = new Map<string, MemoryPlayer>();
   private readonly ratingRows = new Map<string, RatingGameRecord>();
-  private readonly hallTournaments = new Map<string, HallTournamentRecord>();
+  private readonly hallTournaments = new Map<string, MemoryHallTournament>();
 
   seedUser(input: {
     id?: string;
@@ -676,6 +779,8 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
   seedHallTournament(input: {
     title: string;
     status?: "scheduled" | "active" | "finished";
+    organizerUserId?: string | null;
+    programId?: string | null;
     games: Array<{
       id?: string;
       round?: number;
@@ -684,10 +789,12 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
       result: string;
     }>;
   }): HallTournamentRecord {
-    const tournament: HallTournamentRecord = {
+    const tournament: MemoryHallTournament = {
       id: randomUUID(),
       title: input.title,
       status: input.status ?? "finished",
+      organizerUserId: input.organizerUserId ?? null,
+      programId: input.programId ?? null,
       games: input.games.map((game) => ({
         id: game.id ?? randomUUID(),
         round: game.round ?? 1,
@@ -697,7 +804,12 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
       })),
     };
     this.hallTournaments.set(tournament.id, tournament);
-    return tournament;
+    return {
+      id: tournament.id,
+      title: tournament.title,
+      status: tournament.status,
+      games: tournament.games,
+    };
   }
 
   async findUserById(userId: string): Promise<UserRecord | null> {
@@ -771,6 +883,7 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
     const club: MemoryClub = {
       id: randomUUID(),
       name: input.name,
+      programId: input.programId ?? null,
       coachUserId: input.coachUserId,
       createdByUserId: input.createdByUserId,
       createdAt: now,
@@ -873,11 +986,41 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
       );
   }
 
-  async getHallTournament(tournamentId: string): Promise<HallTournamentRecord | null> {
-    return this.hallTournaments.get(tournamentId) ?? null;
+  private isTournamentInClubScope(
+    club: MemoryClub,
+    tournament: MemoryHallTournament,
+    isAdmin: boolean,
+  ): boolean {
+    if (isAdmin) return true;
+    if (tournament.organizerUserId === club.coachUserId) return true;
+    if (club.programId !== null && tournament.programId === club.programId) return true;
+    return false;
   }
 
-  async listHallTournamentsForClub(clubId: string): Promise<HallTournamentRecord[]> {
+  async getHallTournamentForClub(
+    clubId: string,
+    tournamentId: string,
+    isAdmin = false,
+  ): Promise<HallTournamentRecord | null> {
+    const club = this.clubRows.get(clubId);
+    if (!club) return null;
+    const tournament = this.hallTournaments.get(tournamentId);
+    if (!tournament) return null;
+    if (!this.isTournamentInClubScope(club, tournament, isAdmin)) return null;
+    return {
+      id: tournament.id,
+      title: tournament.title,
+      status: tournament.status,
+      games: tournament.games,
+    };
+  }
+
+  async listHallTournamentsForClub(
+    clubId: string,
+    isAdmin = false,
+  ): Promise<HallTournamentRecord[]> {
+    const club = this.clubRows.get(clubId);
+    if (!club) return [];
     const wanted = new Set(
       [...this.playerRows.values()]
         .filter((row) => row.clubId === clubId)
@@ -886,15 +1029,23 @@ export class InMemoryArbiterRepository implements ArbiterRepository {
     );
     if (wanted.size === 0) return [];
 
-    return [...this.hallTournaments.values()].filter(
-      (tournament) =>
-        tournament.status === "finished" &&
-        tournament.games.some(
-          (game) =>
-            (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
-            (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
-        ),
-    );
+    return [...this.hallTournaments.values()]
+      .filter(
+        (tournament) =>
+          tournament.status === "finished" &&
+          this.isTournamentInClubScope(club, tournament, isAdmin) &&
+          tournament.games.some(
+            (game) =>
+              (game.whiteHandle !== null && wanted.has(normalizeKibitzId(game.whiteHandle))) ||
+              (game.blackHandle !== null && wanted.has(normalizeKibitzId(game.blackHandle))),
+          ),
+      )
+      .map((tournament) => ({
+        id: tournament.id,
+        title: tournament.title,
+        status: tournament.status,
+        games: tournament.games,
+      }));
   }
 
   async rateGames(input: RateGamesInput): Promise<RateGamesResult> {

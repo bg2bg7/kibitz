@@ -129,8 +129,8 @@ export function AuthMenu() {
                       Sign in with Kibitz ID
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      One session across Kibitz, Scribe, Lecture, and Hall — plus direct sync in
-                      offline-capable PWAs (Arbiter &amp; Seconds).
+                      One session across Kibitz, Scribe, Lecture, Hall, and Praxis — plus direct
+                      sync in offline-capable PWAs (Arbiter &amp; Seconds).
                     </p>
                   </div>
                   <button

@@ -157,4 +157,36 @@ describe("@suite/seconds web", () => {
     expect(await screen.findByText("Workbook for B")).toBeInTheDocument();
     expect(screen.queryByText("Workbook for A")).not.toBeInTheDocument();
   });
+
+  it("keeps former-coach records visible without private material and supports hiding them", async () => {
+    const user = userEvent.setup();
+    render(
+      <App
+        initialSessionUser={sessions.a}
+        initialWorkbooks={[
+          {
+            ...workbook("1", "Current Coach Workbook"),
+            coachActive: true,
+            materialAccessible: true,
+          },
+          {
+            ...workbook("2", "Former Coach Private Workbook"),
+            coachHandle: "coach_former",
+            coachActive: false,
+            materialAccessible: false,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Current Coach Workbook")).toBeInTheDocument();
+    expect(screen.getByText("Former Coach Private Workbook")).toBeInTheDocument();
+    expect(screen.getByText("Former coach")).toBeInTheDocument();
+    expect(screen.getByText("Private material unavailable")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Open workbook" })).toHaveLength(1);
+
+    await user.click(screen.getByRole("checkbox", { name: "Hide from former coaches" }));
+    expect(screen.getByText("Current Coach Workbook")).toBeInTheDocument();
+    expect(screen.queryByText("Former Coach Private Workbook")).not.toBeInTheDocument();
+  });
 });

@@ -590,7 +590,11 @@ export async function unpackPgnaZip(
     }
 
     const remainingTotalBudget = resolvedLimits.maxTotalUncompressedBytes - totalUncompressedBytes;
-    const effectiveMaxBytes = Math.min(resolvedLimits.maxEntryBytes, remainingTotalBudget);
+    const effectiveMaxBytes = Math.min(
+      resolvedLimits.maxEntryBytes,
+      remainingTotalBudget,
+      uncompressedSize + 1,
+    );
 
     const rawPayload = zipBytes.subarray(dataStart, dataEnd);
     let data: Uint8Array;
@@ -780,8 +784,8 @@ export async function unpackPgnaArchive(
     }
   }
 
-  const audioByPath: Record<string, Uint8Array> = {};
-  const subtitlesByPath: Record<string, string> = {};
+  const audioByPath: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
+  const subtitlesByPath: Record<string, string> = Object.create(null) as Record<string, string>;
 
   for (const [entryPath, entry] of byPath.entries()) {
     if (audioPathSet.has(entryPath)) {

@@ -315,7 +315,10 @@ export function NodeInspector({
 
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    const blob = new Blob([copy], { type: attachedClip.mimeType });
+    const safeMimeType = attachedClip.mimeType.startsWith("audio/")
+      ? attachedClip.mimeType
+      : "application/octet-stream";
+    const blob = new Blob([copy], { type: safeMimeType });
     const url = URL.createObjectURL(blob);
     auditionUrlRef.current = url;
 

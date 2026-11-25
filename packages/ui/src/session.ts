@@ -142,7 +142,10 @@ export async function logoutKibitzSession(options: SessionClientOptions = {}): P
     const res = await fetchFn(`${baseUrl}/auth/logout`, {
       method: "POST",
       credentials: "include",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
     });
     return res.ok;
   } catch {

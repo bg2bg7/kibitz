@@ -307,10 +307,13 @@ function skipBalancedRav(cursor: TokenCursor): void {
   }
 }
 
+const MAX_RAV_DEPTH = 64;
+
 function parseSequence(
   cursor: TokenCursor,
   siblingArray: PgnMoveNode[],
   rootCommentsTarget: string[] | null,
+  depth = 0,
 ): PgnResult | null {
   const pendingComments: string[] = [];
   let lastMove: PgnMoveNode | null = null;
@@ -369,11 +372,11 @@ function parseSequence(
 
     if (tok.type === "rav_start") {
       cursor.index++;
-      if (lastMove === null) {
-        // PGNA §3: RAV appearing before any move in a sequence is malformed and ignored
+      if (lastMove === null || depth >= MAX_RAV_DEPTH) {
+        // PGNA §3: RAV before any move is malformed; also cap RAV nesting depth against stack overflow
         skipBalancedRav(cursor);
       } else {
-        parseSequence(cursor, lastMoveSiblingArray, null);
+        parseSequence(cursor, lastMoveSiblingArray, null, depth + 1);
       }
       continue;
     }
@@ -476,52 +479,58 @@ function getInitialTurnAndMoveNumber(headers: Record<string, string>): {
 }
 
 function serializeMoveBranch(
-  siblings: readonly PgnMoveNode[],
-  turn: "w" | "b",
-  moveNumber: number,
-  forceMoveNumber: boolean,
+  initialSiblings: readonly PgnMoveNode[],
+  initialTurn: "w" | "b",
+  initialMoveNumber: number,
+  initialForceMoveNumber: boolean,
   parts: string[],
 ): void {
-  const primary = siblings[0];
-  if (!primary) return;
+  let siblings = initialSiblings;
+  let turn = initialTurn;
+  let moveNumber = initialMoveNumber;
+  let forceMoveNumber = initialForceMoveNumber;
 
-  if (turn === "w") {
-    parts.push(`${moveNumber}. ${primary.san}`);
-  } else if (forceMoveNumber) {
-    parts.push(`${moveNumber}... ${primary.san}`);
-  } else {
-    parts.push(primary.san);
-  }
+  while (siblings.length > 0) {
+    const primary = siblings[0];
+    if (!primary) return;
 
-  for (const nag of primary.nags) {
-    parts.push(nag);
-  }
+    if (turn === "w") {
+      parts.push(`${moveNumber}. ${primary.san}`);
+    } else if (forceMoveNumber) {
+      parts.push(`${moveNumber}... ${primary.san}`);
+    } else {
+      parts.push(primary.san);
+    }
 
-  for (const comment of primary.comments) {
-    const safe = sanitizeBraceComment(comment);
-    parts.push(safe.length > 0 ? `{ ${safe} }` : "{}");
-  }
+    for (const nag of primary.nags) {
+      parts.push(nag);
+    }
 
-  let emittedInterrupter = primary.comments.length > 0;
+    for (const comment of primary.comments) {
+      const safe = sanitizeBraceComment(comment);
+      parts.push(safe.length > 0 ? `{ ${safe} }` : "{}");
+    }
 
-  for (let i = 1; i < siblings.length; i++) {
-    const alt = siblings[i]!;
-    const ravParts: string[] = [];
-    serializeMoveBranch([alt], turn, moveNumber, true, ravParts);
-    parts.push(`(${ravParts.join(" ")})`);
-    emittedInterrupter = true;
-  }
+    let emittedInterrupter = primary.comments.length > 0;
 
-  if (primary.children.length > 0) {
+    for (let i = 1; i < siblings.length; i++) {
+      const alt = siblings[i]!;
+      const ravParts: string[] = [];
+      serializeMoveBranch([alt], turn, moveNumber, true, ravParts);
+      parts.push(`(${ravParts.join(" ")})`);
+      emittedInterrupter = true;
+    }
+
+    if (primary.children.length === 0) {
+      return;
+    }
+
     const nextTurn: "w" | "b" = turn === "w" ? "b" : "w";
     const nextMoveNumber = turn === "b" ? moveNumber + 1 : moveNumber;
-    serializeMoveBranch(
-      primary.children,
-      nextTurn,
-      nextMoveNumber,
-      emittedInterrupter,
-      parts,
-    );
+    siblings = primary.children;
+    turn = nextTurn;
+    moveNumber = nextMoveNumber;
+    forceMoveNumber = emittedInterrupter;
   }
 }
 

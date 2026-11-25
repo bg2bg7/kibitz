@@ -112,8 +112,15 @@ const WRITE_METHODS: Record<string, true> = {
   DELETE: true,
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
 /** Per-club capability of the signed-in viewer, or `null` when they may not read the club. */
 function resolveAccess(viewer: Viewer, club: ClubData): ClubAccess | null {
+  if (viewer.role === "student") return null;
   if (viewer.role === "admin") return "admin";
   if (club.coachUserId === viewer.sub) return "coach";
   if (club.assistants.some((assistant) => assistant.userId === viewer.sub)) return "assistant";
@@ -126,7 +133,7 @@ function withAccess(club: ClubData, access: ClubAccess): Club {
 
 type ClubAuthorization =
   | { ok: true; club: ClubData; access: ClubAccess }
-  | { ok: false; status: 403 | 404; error: string };
+  | { ok: false; status: 400 | 403 | 404; error: string };
 
 export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
   const repository = options.repository ?? new InMemoryArbiterRepository();
@@ -195,6 +202,8 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
   }
 
   async function authorizeClub(viewer: Viewer, clubId: string): Promise<ClubAuthorization> {
+    if (viewer.role === "student") return { ok: false, status: 403, error: STUDENT_FORBIDDEN };
+    if (!isUuid(clubId)) return { ok: false, status: 400, error: "Invalid club ID." };
     const club = await repository.getClub(clubId);
     if (!club) return { ok: false, status: 404, error: CLUB_NOT_FOUND };
     const access = resolveAccess(viewer, club);
@@ -267,8 +276,10 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
       coachUserId = coach.user.id;
     }
 
+    const clubId = c.req.param("clubId");
+    if (!isUuid(clubId)) return c.json({ error: "Invalid club ID." }, 400);
     const club = await repository.updateClub({
-      clubId: c.req.param("clubId"),
+      clubId,
       name: parsed.data.name,
       coachUserId,
     });
@@ -282,7 +293,9 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     if (!viewer) return c.json({ error: SIGN_IN_REQUIRED }, 401);
     if (viewer.role !== "admin") return c.json({ error: ADMIN_ONLY }, 403);
 
-    const deleted = await repository.deleteClub(c.req.param("clubId"));
+    const clubId = c.req.param("clubId");
+    if (!isUuid(clubId)) return c.json({ error: "Invalid club ID." }, 400);
+    const deleted = await repository.deleteClub(clubId);
     if (!deleted) return c.json({ error: CLUB_NOT_FOUND }, 404);
     return c.json({ ok: true });
   });
@@ -296,6 +309,7 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     if (!parsed.success) return c.json({ error: "Invalid staff payload." }, 400);
 
     const clubId = c.req.param("clubId");
+    if (!isUuid(clubId)) return c.json({ error: "Invalid club ID." }, 400);
     const club = await repository.getClub(clubId);
     if (!club) return c.json({ error: CLUB_NOT_FOUND }, 404);
 
@@ -320,7 +334,11 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     if (viewer.role !== "admin") return c.json({ error: ADMIN_ONLY }, 403);
 
     const clubId = c.req.param("clubId");
-    const removed = await repository.removeAssistant(clubId, c.req.param("userId"));
+    const userId = c.req.param("userId");
+    if (!isUuid(clubId) || !isUuid(userId)) {
+      return c.json({ error: "Invalid identifier." }, 400);
+    }
+    const removed = await repository.removeAssistant(clubId, userId);
     if (removed === "not_found") {
       const club = await repository.getClub(clubId);
       if (!club) return c.json({ error: CLUB_NOT_FOUND }, 404);
@@ -364,9 +382,12 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     const parsed = PlayerInputSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid player payload." }, 400);
 
+    const playerId = c.req.param("playerId");
+    if (!isUuid(playerId)) return c.json({ error: "Invalid player ID." }, 400);
+
     const player = await repository.updatePlayer({
       clubId: authorization.club.id,
-      playerId: c.req.param("playerId"),
+      playerId,
       fullName: parsed.data.fullName,
       kibitzId: parsed.data.kibitzId,
       rating: parsed.data.rating,
@@ -384,7 +405,9 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
     if (authorization.access === "assistant") return c.json({ error: ROSTER_READ_ONLY }, 403);
 
-    const deleted = await repository.deletePlayer(authorization.club.id, c.req.param("playerId"));
+    const playerId = c.req.param("playerId");
+    if (!isUuid(playerId)) return c.json({ error: "Invalid player ID." }, 400);
+    const deleted = await repository.deletePlayer(authorization.club.id, playerId);
     if (!deleted) return c.json({ error: PLAYER_NOT_FOUND }, 404);
     return c.json({ ok: true });
   });
@@ -407,8 +430,9 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     if (!authorization.ok) return c.json({ error: authorization.error }, authorization.status);
 
     const clubId = authorization.club.id;
+    const isAdmin = viewer.role === "admin";
     const [found, games] = await Promise.all([
-      repository.listHallTournamentsForClub(clubId),
+      repository.listHallTournamentsForClub(clubId, isAdmin),
       repository.listRatingGames(clubId),
     ]);
     const ratedRefs = new Set(
@@ -473,7 +497,11 @@ export function createArbiterApp(options: CreateArbiterAppOptions = {}) {
     const parsed = HallImportSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid Hall tournament payload." }, 400);
 
-    const tournament = await repository.getHallTournament(parsed.data.tournamentId);
+    const tournament = await repository.getHallTournamentForClub(
+      authorization.club.id,
+      parsed.data.tournamentId,
+      viewer.role === "admin",
+    );
     if (!tournament) return c.json({ error: HALL_TOURNAMENT_NOT_FOUND }, 404);
     if (tournament.status !== "finished") {
       return c.json({ error: HALL_TOURNAMENT_NOT_FINISHED }, 400);

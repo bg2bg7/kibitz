@@ -95,6 +95,7 @@ describe("@suite/hall websocket", () => {
   let port: number;
   let repository: InMemoryHallRepository;
   let whiteToken: string;
+  let blackToken: string;
   let outsiderToken: string;
   let staleToken: string;
 
@@ -134,10 +135,25 @@ describe("@suite/hall websocket", () => {
       blackUserId: BLACK_ID,
       tournamentStatus: "finished",
     });
+    repository.seedGame({
+      id: "decided-game",
+      tournamentId: "tournament-1",
+      round: 3,
+      whiteUserId: WHITE_ID,
+      blackUserId: BLACK_ID,
+      result: "1-0",
+      tournamentStatus: "active",
+    });
 
     whiteToken = (
       await signSessionToken(
         { sub: WHITE_ID, handle: "player_white", role: "student", programIds: [] },
+        TEST_AUTH_CONFIG,
+      )
+    ).token;
+    blackToken = (
+      await signSessionToken(
+        { sub: BLACK_ID, handle: "player_black", role: "student", programIds: [] },
         TEST_AUTH_CONFIG,
       )
     ).token;
@@ -182,9 +198,6 @@ describe("@suite/hall websocket", () => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
     attachMessageQueue(socket);
     await onceEvent(socket, "open");
-    // The server attaches its message listener after async session resolution; messages sent
-    // in the first few milliseconds are intentionally dropped.
-    await new Promise((resolve) => setTimeout(resolve, 50));
     return socket;
   }
 
@@ -242,23 +255,47 @@ describe("@suite/hall websocket", () => {
     expect(unknown.type).toBe("move_rejected");
     expect(String(unknown.reason)).toContain("not a player");
 
-    // The rejected move never touched the board: Black can reply e7e5 next.
+    // The rejected move never touched the board: White cannot move on Black's turn,
+    // and Black can reply e7e5 next.
     socket.close();
 
-    const playerSocket = await connectWith({
+    const whiteTurnViolation = await connectWith({
       cookie: `kibitz_session=${whiteToken}`,
       origin: "http://localhost:5173",
     });
-    playerSocket.send(
+    whiteTurnViolation.send(
       JSON.stringify({ type: "move", gameId: "active-game", from: "e7", to: "e5" }),
     );
-    const accepted = await onceMessage(playerSocket);
+    const wrongTurn = await onceMessage(whiteTurnViolation);
+    expect(wrongTurn.type).toBe("move_rejected");
+    expect(wrongTurn.reason).toBe("It is not your turn.");
+    whiteTurnViolation.close();
+
+    const blackSocket = await connectWith({
+      cookie: `kibitz_session=${blackToken}`,
+      origin: "http://localhost:5173",
+    });
+    blackSocket.send(
+      JSON.stringify({ type: "move", gameId: "active-game", from: "e7", to: "e5" }),
+    );
+    const accepted = await onceMessage(blackSocket);
     expect(accepted.type).toBe("move_accepted");
     expect(accepted.san).toBe("e5");
-    playerSocket.close();
+    blackSocket.close();
   });
 
-  it("rejects scheduled and finished games with distinct reasons", async () => {
+  it("closes cookie-authenticated connections without Origin with 4403", async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+      headers: {
+        cookie: `kibitz_session=${whiteToken}`,
+      },
+    });
+    attachMessageQueue(socket);
+    const closed = await onceClose(socket);
+    expect(closed.code).toBe(4403);
+  });
+
+  it("rejects scheduled, finished, and decided games with distinct reasons", async () => {
     const socket = await connectWith({
       cookie: `kibitz_session=${whiteToken}`,
       origin: "http://localhost:5173",
@@ -275,6 +312,12 @@ describe("@suite/hall websocket", () => {
     );
     const finished = await onceMessage(socket);
     expect(finished.reason).toBe("Game is finished.");
+
+    socket.send(
+      JSON.stringify({ type: "move", gameId: "decided-game", from: "e2", to: "e4" }),
+    );
+    const decided = await onceMessage(socket);
+    expect(decided.reason).toBe("Game is finished.");
     socket.close();
   });
 
@@ -365,7 +408,6 @@ describe("@suite/hall websocket", () => {
     });
     attachMessageQueue(socket);
     await onceEvent(socket, "open");
-    await new Promise((resolve) => setTimeout(resolve, 50));
 
     socket.send(JSON.stringify({ type: "move", gameId: "game-one", from: "e2", to: "e4" }));
     expect((await onceMessage(socket)).type).toBe("move_accepted");

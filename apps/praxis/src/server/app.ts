@@ -56,6 +56,7 @@ export interface PraxisConfigDto {
 export interface StudentAssignmentDto extends PraxisConfigDto {
   id: string;
   coachHandle: string;
+  coachActive: boolean;
   completedAt: string | null;
   bestScore: number | null;
   createdAt: string;
@@ -97,6 +98,7 @@ function toStudentAssignmentDto(record: StudentAssignmentRecord): StudentAssignm
   return {
     id: record.id,
     coachHandle: record.coachHandle,
+    coachActive: record.coachActive,
     ...configOf(record),
     completedAt: record.completedAt,
     bestScore: record.bestScore,
@@ -272,6 +274,13 @@ export function createPraxisApp(options: CreatePraxisAppOptions = {}) {
       return c.json({ error: "Invalid attempt payload." }, 400);
     }
 
+    if (rateLimitsEnabled) {
+      const decision = writeLimiter.consume(viewer.sub);
+      if (!decision.allowed) {
+        return tooManyRequests(c, decision.retryAfterSeconds);
+      }
+    }
+
     let config: PraxisConfig = {
       timeLimitSeconds: parsed.data.timeLimitSeconds,
       orientation: parsed.data.orientation,
@@ -292,13 +301,6 @@ export function createPraxisApp(options: CreatePraxisAppOptions = {}) {
           piecesVisible: assignment.piecesVisible,
           helperMarkers: assignment.helperMarkers,
         };
-      }
-
-      if (rateLimitsEnabled) {
-        const decision = writeLimiter.consume(viewer.sub);
-        if (!decision.allowed) {
-          return tooManyRequests(c, decision.retryAfterSeconds);
-        }
       }
 
       const attempt = await repository.recordAttempt({

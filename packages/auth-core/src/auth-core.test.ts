@@ -233,7 +233,10 @@ describe("@suite/auth-core ACL & double-blind invariants", () => {
     expect(isAllowedSuiteOrigin("http://localhost:5177", localCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("http://localhost:4006", localCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://evil.example.com", localCfg)).toBe(false);
-    expect(isAllowedSuiteOrigin("https://kibitz.org", prodCfg)).toBe(false);
+    expect(isAllowedSuiteOrigin("http://localhost:5170", prodCfg)).toBe(false);
+    expect(isAllowedSuiteOrigin("http://127.0.0.1:5170", prodCfg)).toBe(false);
+    expect(isAllowedSuiteOrigin("https://kibitz.org", prodCfg)).toBe(true);
+    expect(isAllowedSuiteOrigin("http://kibitz.org", prodCfg)).toBe(false);
     expect(isAllowedSuiteOrigin("https://www.kibitz.org", prodCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://arbiter.kibitz.org", prodCfg)).toBe(true);
     expect(isAllowedSuiteOrigin("https://praxis.kibitz.org", prodCfg)).toBe(true);

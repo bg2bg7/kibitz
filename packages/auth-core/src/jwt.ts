@@ -431,21 +431,28 @@ export function isAllowedSuiteOrigin(
   }
 
   const host = parsed.hostname.toLowerCase();
+  const rootDomain = config.cookieDomain.trim().replace(/^\.+/, "").toLowerCase();
 
   if (DEV_LOCAL_HOSTS.has(host)) {
+    if (!rootDomain || !DEV_LOCAL_HOSTS.has(rootDomain)) {
+      return false;
+    }
     return (
       (parsed.protocol === "http:" || parsed.protocol === "https:") &&
       DEV_ALLOWED_PORTS.has(parsed.port)
     );
   }
 
-  const rootDomain = config.cookieDomain.trim().replace(/^\.+/, "").toLowerCase();
   if (!rootDomain || DEV_LOCAL_HOSTS.has(rootDomain)) {
     return false;
   }
 
   if (parsed.protocol !== "https:") {
     return false;
+  }
+
+  if (host === rootDomain) {
+    return true;
   }
 
   if (host.endsWith(`.${rootDomain}`)) {

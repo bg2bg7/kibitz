@@ -141,4 +141,25 @@ describe("ArbiterProvider", () => {
       "You do not have access to this club.",
     );
   });
+
+  it("does not expose cached rosters when unauthenticated and offline", async () => {
+    await saveClubCache(coach.sub, [club]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ authenticated: false, user: null }, 200)),
+    );
+    const onlineGetter = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+
+    render(
+      <ArbiterProvider>
+        <Consumer />
+      </ArbiterProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("ready"));
+    expect(screen.getByTestId("user")).toHaveTextContent("signed-out");
+    expect(screen.getByTestId("clubs")).toHaveTextContent("");
+    await waitFor(async () => expect(await loadClubCache()).toBeNull());
+    onlineGetter.mockRestore();
+  });
 });

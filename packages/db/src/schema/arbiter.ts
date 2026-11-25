@@ -9,7 +9,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { users } from "./identity.js";
+import { programs, users } from "./identity.js";
 
 export const playerGroupEnum = pgEnum("player_group", ["PAWNS", "KNIGHTS", "BISHOPS", "ROOKS"]);
 
@@ -22,6 +22,7 @@ export const clubs = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     name: text("name").notNull(),
+    programId: uuid("program_id").references(() => programs.id, { onDelete: "set null" }),
     coachUserId: uuid("coach_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -31,7 +32,10 @@ export const clubs = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("clubs_coach_user_id_idx").on(table.coachUserId)],
+  (table) => [
+    index("clubs_coach_user_id_idx").on(table.coachUserId),
+    index("clubs_program_id_idx").on(table.programId),
+  ],
 );
 
 export const clubAssistants = pgTable(

@@ -50,12 +50,17 @@ export interface HallRepository {
   listGamesForUser(userId: string): Promise<HallGameSummary[]>;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class PostgresHallRepository implements HallRepository {
   readonly storageKind = "postgres" as const;
 
   constructor(private readonly db: SuiteDatabase) {}
 
   async findUserById(userId: string): Promise<HallUser | null> {
+    if (!UUID_REGEX.test(userId)) {
+      return null;
+    }
     const [row] = await this.db
       .select({
         id: users.id,
@@ -70,6 +75,9 @@ export class PostgresHallRepository implements HallRepository {
   }
 
   async getGameForPlayer(gameId: string, userId: string): Promise<HallGame | null> {
+    if (!UUID_REGEX.test(gameId) || !UUID_REGEX.test(userId)) {
+      return null;
+    }
     const [row] = await this.db
       .select({
         id: tournamentGames.id,

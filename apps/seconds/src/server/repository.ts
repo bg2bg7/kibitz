@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
+  and,
   assignments,
+  coachStudentLinks,
   desc,
   eq,
+  isNull,
+  programMemberships,
   studies,
   users,
 } from "@suite/db";
@@ -25,6 +29,8 @@ export interface AssignmentRecord {
   title: string;
   description: string;
   coachHandle: string;
+  coachActive: boolean;
+  materialAccessible: boolean;
   dueAt: string | null;
   completedAt: string | null;
   studentEmoji: StudentEmoji | null;
@@ -67,8 +73,20 @@ export class InMemoryAssignmentRepository implements AssignmentRepository {
     return user;
   }
 
-  addAssignment(record: AssignmentRecord): void {
-    this.records.set(record.assignmentId, record);
+  addAssignment(
+    record: Omit<AssignmentRecord, "coachActive" | "materialAccessible"> & {
+      coachActive?: boolean;
+      materialAccessible?: boolean;
+    },
+  ): void {
+    const coachActive = record.coachActive ?? true;
+    const materialAccessible = record.materialAccessible ?? coachActive;
+    this.records.set(record.assignmentId, {
+      ...record,
+      coachActive,
+      materialAccessible,
+      description: materialAccessible ? record.description : "",
+    });
   }
 
   async findUserById(userId: string): Promise<SecondsUser | null> {
@@ -102,36 +120,72 @@ export class PostgresAssignmentRepository implements AssignmentRepository {
   }
 
   async listAssignmentsForStudent(studentUserId: string): Promise<AssignmentRecord[]> {
-    const rows = await this.db
-      .select({
-        assignmentId: assignments.id,
-        studentUserId: assignments.studentUserId,
-        studyId: assignments.studyId,
-        title: studies.title,
-        description: studies.description,
-        coachHandle: users.handle,
-        dueAt: assignments.dueAt,
-        completedAt: assignments.completedAt,
-        studentEmoji: assignments.studentEmoji,
-        createdAt: assignments.createdAt,
-      })
-      .from(assignments)
-      .innerJoin(studies, eq(assignments.studyId, studies.id))
-      .innerJoin(users, eq(assignments.coachUserId, users.id))
-      .where(eq(assignments.studentUserId, studentUserId))
-      .orderBy(desc(assignments.createdAt));
+    const [activeLinks, memberships, rows] = await Promise.all([
+      this.db
+        .select({ coachUserId: coachStudentLinks.coachUserId })
+        .from(coachStudentLinks)
+        .where(
+          and(
+            eq(coachStudentLinks.studentUserId, studentUserId),
+            isNull(coachStudentLinks.revokedAt),
+          ),
+        ),
+      this.db
+        .select({ programId: programMemberships.programId })
+        .from(programMemberships)
+        .where(eq(programMemberships.userId, studentUserId)),
+      this.db
+        .select({
+          assignmentId: assignments.id,
+          studentUserId: assignments.studentUserId,
+          coachUserId: assignments.coachUserId,
+          studyId: assignments.studyId,
+          title: studies.title,
+          description: studies.description,
+          studyVisibility: studies.visibility,
+          studyModerationStatus: studies.moderationStatus,
+          studyProgramId: studies.programId,
+          studyOwnerUserId: studies.ownerUserId,
+          coachHandle: users.handle,
+          dueAt: assignments.dueAt,
+          completedAt: assignments.completedAt,
+          studentEmoji: assignments.studentEmoji,
+          createdAt: assignments.createdAt,
+        })
+        .from(assignments)
+        .innerJoin(studies, eq(assignments.studyId, studies.id))
+        .innerJoin(users, eq(assignments.coachUserId, users.id))
+        .where(eq(assignments.studentUserId, studentUserId))
+        .orderBy(desc(assignments.createdAt)),
+    ]);
 
-    return rows.map((row) => ({
-      assignmentId: row.assignmentId,
-      studentUserId: row.studentUserId,
-      studyId: row.studyId,
-      title: row.title,
-      description: row.description,
-      coachHandle: row.coachHandle,
-      dueAt: toIso(row.dueAt),
-      completedAt: toIso(row.completedAt),
-      studentEmoji: row.studentEmoji,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    const activeCoachIds = new Set(activeLinks.map((link) => link.coachUserId));
+    const programIds = new Set(memberships.map((membership) => membership.programId));
+
+    return rows.map((row) => {
+      const coachActive = activeCoachIds.has(row.coachUserId);
+      const materialAccessible =
+        (row.studyVisibility === "public_moderated" && row.studyModerationStatus === "approved") ||
+        (row.studyVisibility === "coach_students" && activeCoachIds.has(row.studyOwnerUserId)) ||
+        (row.studyVisibility === "program" &&
+          row.studyProgramId !== null &&
+          programIds.has(row.studyProgramId)) ||
+        row.studyOwnerUserId === studentUserId;
+
+      return {
+        assignmentId: row.assignmentId,
+        studentUserId: row.studentUserId,
+        studyId: row.studyId,
+        title: row.title,
+        description: materialAccessible ? row.description : "",
+        coachHandle: row.coachHandle,
+        coachActive,
+        materialAccessible,
+        dueAt: toIso(row.dueAt),
+        completedAt: toIso(row.completedAt),
+        studentEmoji: row.studentEmoji,
+        createdAt: row.createdAt.toISOString(),
+      };
+    });
   }
 }

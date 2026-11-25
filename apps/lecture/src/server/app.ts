@@ -133,6 +133,9 @@ function canViewerReadStudy(
   if (viewer.sub === study.ownerUserId || viewer.role === "admin") {
     return true;
   }
+  if (viewer.role === "moderator" && study.visibility === "public_moderated") {
+    return true;
+  }
   if (effectiveAccess) {
     return canStudentReadStudy(effectiveAccess, {
       id: study.id,
@@ -243,10 +246,13 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
   );
 
   app.get("/api/primers", async (c) => {
-    const all = await repository.listAllStudies();
-    const publicStudies = all.filter(
-      (s) => s.visibility === "public_moderated" && s.moderationStatus === "approved",
-    );
+    const publicStudies = await repository.listVisibleStudies({
+      viewerUserId: null,
+      viewerRole: null,
+      activeCoachIds: [],
+      programIds: [],
+      limit: MAX_STUDIES_SERVED,
+    });
 
     if (publicStudies.length > 0) {
       return c.json({
@@ -362,20 +368,22 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
           return c.json({ error: "programId must be a UUID." }, 400);
         }
         programId = parsedProgramId.data;
-        if (!(await repository.programExists(programId))) {
-          return c.json({ error: "Unknown program." }, 400);
-        }
         if (ownerAccount.role !== "admin") {
           const access = await repository.getViewerAccessContext(ownerAccount.id);
-          const isMember = access.programMemberships.some(
-            (membership) => membership.programId === programId,
+          const isAuthorizedMember = access.programMemberships.some(
+            (membership) =>
+              membership.programId === programId &&
+              (membership.role === "director" || membership.role === "coach"),
           );
-          if (!isMember) {
+          if (!isAuthorizedMember) {
             return c.json(
               { error: "Only admins can publish to programs they do not belong to." },
               403,
             );
           }
+        }
+        if (!(await repository.programExists(programId))) {
+          return c.json({ error: "Unknown program." }, 400);
         }
       }
 
@@ -466,7 +474,13 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
     const viewer = await authenticateOptional(c);
     const effectiveAccess = await resolveEffectiveAccess(viewer);
 
-    const rows = await repository.listAllStudies(MAX_STUDIES_SERVED + 1);
+    const rows = await repository.listVisibleStudies({
+      viewerUserId: viewer?.sub ?? null,
+      viewerRole: viewer?.role ?? null,
+      activeCoachIds: effectiveAccess ? [...effectiveAccess.activeCoachIds] : [],
+      programIds: effectiveAccess ? [...effectiveAccess.programIds] : [],
+      limit: MAX_STUDIES_SERVED + 1,
+    });
     const truncated = rows.length > MAX_STUDIES_SERVED;
     const visible = rows
       .slice(0, MAX_STUDIES_SERVED)
@@ -684,12 +698,26 @@ export function createLectureApp(options: CreateLectureAppOptions = {}) {
     }
 
     const nextVisibility = parsed.data.visibility;
-    const nextModeration =
-      nextVisibility === "public_moderated"
-        ? isPrivilegedRole(actor.role)
-          ? "approved"
-          : "pending"
-        : undefined;
+    if (nextVisibility === "program" && existing.programId === null) {
+      return c.json({ error: "Program visibility requires a programId." }, 400);
+    }
+
+    const effectiveVisibility = nextVisibility ?? existing.visibility;
+    const publicMetadataChanged =
+      parsed.data.title !== undefined ||
+      parsed.data.description !== undefined ||
+      nextTags !== undefined;
+
+    let nextModeration: "pending" | "approved" | undefined;
+    if (nextVisibility === "public_moderated") {
+      nextModeration = isPrivilegedRole(actor.role) ? "approved" : "pending";
+    } else if (
+      effectiveVisibility === "public_moderated" &&
+      publicMetadataChanged &&
+      !isPrivilegedRole(actor.role)
+    ) {
+      nextModeration = "pending";
+    }
 
     const updated = await repository.updateStudy(studyId, {
       ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),

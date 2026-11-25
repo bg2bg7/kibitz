@@ -117,7 +117,7 @@ export default tseslint.config(
     files: [
       "apps/kibitz/src/**/*.{ts,tsx}",
       "apps/arbiter/src/web/**/*.{ts,tsx}",
-      "apps/seconds/src/**/*.{ts,tsx}",
+      "apps/seconds/src/web/**/*.{ts,tsx}",
       "apps/scribe/src/**/*.{ts,tsx}",
       "apps/*/src/web/**/*.{ts,tsx}",
       "packages/board-ui/src/**/*.{ts,tsx}",
@@ -242,7 +242,10 @@ export default tseslint.config(
   },
   {
     name: "kibitz/boundary-seconds-web",
-    files: ["apps/seconds/src/web/**/*.{ts,tsx,js,jsx}"],
+    files: [
+      "apps/seconds/src/web/**/*.{ts,tsx,js,jsx}",
+      "apps/seconds/src/shared/**/*.{ts,tsx,js,jsx}",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -310,14 +313,14 @@ export default tseslint.config(
   },
 
   // ---------------------------------------------------------------------------
-  // HARD ARCHITECTURAL BOUNDARY 4: Hybrid Services (id, lecture, hall)
-  // Server code: no cross-app imports. Web code: no cross-app imports & no @suite/db.
+  // HARD ARCHITECTURAL BOUNDARY 4: Hybrid Services (id, lecture, hall, praxis)
+  // Server code: no cross-app imports. Web/shared code: no cross-app imports & no @suite/db or @suite/server-kit.
   // ---------------------------------------------------------------------------
   ...["id", "lecture", "hall", "praxis"].flatMap((appName) => [
     {
       name: `kibitz/boundary-hybrid-server-${appName}`,
       files: [`apps/${appName}/**/*.{ts,tsx,js,jsx,mjs,cjs}`],
-      ignores: [`apps/${appName}/src/web/**`],
+      ignores: [`apps/${appName}/src/web/**`, `apps/${appName}/src/shared/**`],
       rules: {
         "no-restricted-imports": [
           "error",
@@ -329,7 +332,10 @@ export default tseslint.config(
     },
     {
       name: `kibitz/boundary-hybrid-web-${appName}`,
-      files: [`apps/${appName}/src/web/**/*.{ts,tsx,js,jsx}`],
+      files: [
+        `apps/${appName}/src/web/**/*.{ts,tsx,js,jsx}`,
+        `apps/${appName}/src/shared/**/*.{ts,tsx,js,jsx}`,
+      ],
       rules: {
         "no-restricted-imports": [
           "error",

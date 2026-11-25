@@ -630,6 +630,7 @@ describe("@suite/arbiter rating batches", () => {
     });
     const tournament = repository.seedHallTournament({
       title: "Spring Open",
+      organizerUserId: coachAlice.id,
       games: [{ whiteHandle: "ada", blackHandle: "BOB", result: "1-0" }],
     });
 
@@ -690,6 +691,7 @@ describe("@suite/arbiter rating batches", () => {
     });
     const tournament = repository.seedHallTournament({
       title: "Live Open",
+      organizerUserId: coachAlice.id,
       status: "active",
       games: [{ whiteHandle: "ada", blackHandle: "ada", result: "1-0" }],
     });
@@ -726,6 +728,7 @@ describe("@suite/arbiter rating batches", () => {
     });
     const tournament = repository.seedHallTournament({
       title: "Autumn Open",
+      organizerUserId: coachAlice.id,
       games: [{ whiteHandle: "ada", blackHandle: "carol", result: "0-1" }],
     });
 
@@ -787,6 +790,7 @@ describe("@suite/arbiter rating batches", () => {
     });
     const tournament = repository.seedHallTournament({
       title: "Club Night",
+      organizerUserId: coachAlice.id,
       games: [
         { round: 1, whiteHandle: "ada", blackHandle: "bob", result: "1/2-1/2" },
         { round: 2, whiteHandle: null, blackHandle: null, result: "1-0" },
@@ -842,6 +846,7 @@ describe("@suite/arbiter rating batches", () => {
     });
     const tournament = repository.seedHallTournament({
       title: "Winter Open",
+      organizerUserId: coachAlice.id,
       games: [{ whiteHandle: "ada", blackHandle: "bob", result: "1-0" }],
     });
 
@@ -859,5 +864,34 @@ describe("@suite/arbiter rating batches", () => {
     });
     expect(assistantHistory.status).toBe(200);
     expect(await assistantHistory.json()).toEqual({ games: [] });
+  });
+
+  it("blocks cross-tenant Hall tournament discovery and rating import", async () => {
+    const { app, admin, coachAlice, coachAmy, repository } = setup();
+    const club = await createAlpha(app, admin);
+    await createRosterPlayer(app, coachAlice, club.id, {
+      fullName: "Ada Lovelace",
+      kibitzId: "ada",
+      rating: 1500,
+    });
+    const otherSchoolTournament = repository.seedHallTournament({
+      title: "Other School Championship",
+      organizerUserId: coachAmy.id,
+      games: [{ whiteHandle: "ada", blackHandle: "secret_opponent", result: "1-0" }],
+    });
+
+    expect(await hallTournaments(app, coachAlice, club.id)).toEqual([]);
+
+    const importAttempt = await call(app, "POST", `/api/clubs/${club.id}/rating-batches/hall`, {
+      user: coachAlice,
+      body: { tournamentId: otherSchoolTournament.id },
+    });
+    expect(importAttempt.status).toBe(404);
+  });
+
+  it("rejects invalid UUID club IDs with 400", async () => {
+    const { app, coachAlice } = setup();
+    const res = await call(app, "GET", "/api/clubs/not-a-uuid/rating-games", { user: coachAlice });
+    expect(res.status).toBe(400);
   });
 });

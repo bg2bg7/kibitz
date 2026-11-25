@@ -223,5 +223,23 @@ describe("@suite/chess-core", () => {
     expect(reparsed[0]?.rootMoves[0]?.comments).toEqual(["Move  1. d4  injected"]);
     expect(reparsed[0]?.rootMoves[0]?.children).toEqual([]);
   });
+
+  it("handles deeply nested RAVs and very long mainlines without overflowing the call stack", () => {
+    const deepRav = `1. e4 ${"(1. d4 ".repeat(200)}${")".repeat(200)} *`;
+    const parsedRav = parsePgnGames(deepRav);
+    expect(parsedRav).toHaveLength(1);
+    expect(parsedRav[0]?.rootMoves[0]?.san).toBe("e4");
+
+    // 1000-move (2000-ply) legal knight-shuffle mainline
+    const moves: string[] = [];
+    for (let i = 0; i < 500; i++) {
+      moves.push("Nf3", "Nf6", "Ng1", "Ng8");
+    }
+    const longPgn = `${moves.map((san, idx) => (idx % 2 === 0 ? `${idx / 2 + 1}. ${san}` : san)).join(" ")} *`;
+    const parsedLong = parsePgnGames(longPgn);
+    expect(parsedLong).toHaveLength(1);
+    const serialized = serializePgnGames(parsedLong);
+    expect(serialized).toContain("1000. Ng1 Ng8");
+  });
 });
 

@@ -6,9 +6,12 @@ import {
   type UserRole,
 } from "@suite/auth-core";
 import {
+  and,
   coachStudentLinks,
   desc,
   eq,
+  inArray,
+  or,
   programMemberships,
   programs,
   sql,
@@ -80,11 +83,20 @@ export interface ViewerAccessContext {
   programMemberships: ProgramMembershipRecord[];
 }
 
+export interface VisibleStudiesFilter {
+  viewerUserId: string | null;
+  viewerRole: UserRole | null;
+  activeCoachIds: readonly string[];
+  programIds: readonly string[];
+  limit?: number;
+}
+
 export interface StudyRepository {
   readonly storageKind: "postgres" | "memory";
   createStudy(input: CreateStudyInput): Promise<StudyRecord>;
   getStudyById(studyId: string): Promise<StudyRecord | null>;
   listAllStudies(limit?: number): Promise<StudyRecord[]>;
+  listVisibleStudies(filter: VisibleStudiesFilter): Promise<StudyRecord[]>;
   listStudiesByOwnerId(ownerUserId: string): Promise<StudyRecord[]>;
   findAccountById(userId: string): Promise<AccountProfile | null>;
   findAccountByHandle(handle: string): Promise<AccountProfile | null>;
@@ -106,6 +118,8 @@ function parseTagsArray(raw: unknown): string[] {
 /**
  * PostgreSQL-backed Lecture study repository using `@suite/db` Drizzle ORM tables.
  */
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class PostgresStudyRepository implements StudyRepository {
   readonly storageKind = "postgres" as const;
 
@@ -153,6 +167,9 @@ export class PostgresStudyRepository implements StudyRepository {
   }
 
   async getStudyById(studyId: string): Promise<StudyRecord | null> {
+    if (!UUID_REGEX.test(studyId)) {
+      return null;
+    }
     const rows = await this.db
       .select({
         study: studies,
@@ -195,6 +212,63 @@ export class PostgresStudyRepository implements StudyRepository {
       .innerJoin(users, eq(studies.ownerUserId, users.id))
       .orderBy(desc(studies.updatedAt))
       .limit(limit ?? 501);
+
+    return rows.map((row) => ({
+      id: row.study.id,
+      ownerUserId: row.study.ownerUserId,
+      ownerHandle: row.ownerHandle,
+      ownerRole: row.ownerRole,
+      programId: row.study.programId,
+      title: row.study.title,
+      description: row.study.description,
+      tags: parseTagsArray(row.study.tags),
+      pgnaObjectKey: row.study.pgnaObjectKey,
+      visibility: row.study.visibility,
+      moderationStatus: row.study.moderationStatus,
+      createdAt: toIso(row.study.createdAt),
+      updatedAt: toIso(row.study.updatedAt),
+    }));
+  }
+
+  async listVisibleStudies(filter: VisibleStudiesFilter): Promise<StudyRecord[]> {
+    const limit = filter.limit ?? 501;
+    if (filter.viewerRole === "admin") {
+      return this.listAllStudies(limit);
+    }
+
+    const clauses = [
+      and(eq(studies.visibility, "public_moderated"), eq(studies.moderationStatus, "approved")),
+    ];
+    if (filter.viewerRole === "moderator") {
+      clauses.push(eq(studies.visibility, "public_moderated"));
+    }
+    if (filter.viewerUserId && UUID_REGEX.test(filter.viewerUserId)) {
+      clauses.push(eq(studies.ownerUserId, filter.viewerUserId));
+    }
+    const validCoachIds = filter.activeCoachIds.filter((id) => UUID_REGEX.test(id));
+    if (validCoachIds.length > 0) {
+      clauses.push(
+        and(eq(studies.visibility, "coach_students"), inArray(studies.ownerUserId, validCoachIds)),
+      );
+    }
+    const validProgramIds = filter.programIds.filter((id) => UUID_REGEX.test(id));
+    if (validProgramIds.length > 0) {
+      clauses.push(
+        and(eq(studies.visibility, "program"), inArray(studies.programId, validProgramIds)),
+      );
+    }
+
+    const rows = await this.db
+      .select({
+        study: studies,
+        ownerHandle: users.handle,
+        ownerRole: users.role,
+      })
+      .from(studies)
+      .innerJoin(users, eq(studies.ownerUserId, users.id))
+      .where(or(...clauses))
+      .orderBy(desc(studies.updatedAt))
+      .limit(limit);
 
     return rows.map((row) => ({
       id: row.study.id,
@@ -457,6 +531,36 @@ export class InMemoryStudyRepository implements StudyRepository {
     return [...this.studiesById.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, limit ?? 501)
+      .map((s) => ({ ...s, tags: [...s.tags] }));
+  }
+
+  async listVisibleStudies(filter: VisibleStudiesFilter): Promise<StudyRecord[]> {
+    const limit = filter.limit ?? 501;
+    const coachSet = new Set(filter.activeCoachIds);
+    const programSet = new Set(filter.programIds);
+
+    return [...this.studiesById.values()]
+      .filter((study) => {
+        if (filter.viewerRole === "admin") return true;
+        if (study.visibility === "public_moderated" && study.moderationStatus === "approved") {
+          return true;
+        }
+        if (filter.viewerRole === "moderator" && study.visibility === "public_moderated") {
+          return true;
+        }
+        if (filter.viewerUserId && study.ownerUserId === filter.viewerUserId) {
+          return true;
+        }
+        if (study.visibility === "coach_students" && coachSet.has(study.ownerUserId)) {
+          return true;
+        }
+        if (study.visibility === "program" && study.programId && programSet.has(study.programId)) {
+          return true;
+        }
+        return false;
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit)
       .map((s) => ({ ...s, tags: [...s.tags] }));
   }
 

@@ -579,73 +579,74 @@ export function compilePgna(input: CompilePgnaInput): CompilePgnaResult {
   //   2. Visit each RAV_k subtree in order (they appear immediately after M in PGN text)
   //   3. Visit M's children
   const walkSiblings = (
-    pgnSiblings: readonly PgnMoveNode[],
-    parentNode: CompiledNode,
+    initialSiblings: readonly PgnMoveNode[],
+    initialParentNode: CompiledNode,
     gameOrientation: BoardOrientation,
   ): void => {
-    if (pgnSiblings.length === 0) return;
+    let pgnSiblings = initialSiblings;
+    let parentNode = initialParentNode;
 
-    const compiledSiblings: Array<{ pgn: PgnMoveNode; compiled: CompiledNode | null }> = [];
+    while (pgnSiblings.length > 0) {
+      const createCompiledChild = (
+        pgnNode: PgnMoveNode,
+        childIndex: number,
+      ): CompiledNode | null => {
+        const nodeId = makeChildNodeId(parentNode.nodeId, childIndex);
+        const pos = new ChessPosition(parentNode.fen);
+        const applied = pos.tryMove(pgnNode.san);
+        if (!applied) {
+          diagnostics.push({
+            code: "ILLEGAL_MOVE",
+            severity: "error",
+            nodeId,
+            message: `Illegal move "${pgnNode.san}" at ${nodeId} from FEN "${parentNode.fen}".`,
+          });
+          return null;
+        }
 
-    // First instantiate M (child 0) so it gets documentOrder before its sibling RAVs
-    const createCompiledChild = (
-      pgnNode: PgnMoveNode,
-      childIndex: number,
-    ): CompiledNode | null => {
-      const nodeId = makeChildNodeId(parentNode.nodeId, childIndex);
-      const pos = new ChessPosition(parentNode.fen);
-      const applied = pos.tryMove(pgnNode.san);
-      if (!applied) {
-        diagnostics.push({
-          code: "ILLEGAL_MOVE",
-          severity: "error",
+        const { tags, diagnostics: tagDiags } = parseNodeComments(pgnNode.comments, nodeId);
+        diagnostics.push(...tagDiags);
+
+        const compiled: CompiledNode = {
           nodeId,
-          message: `Illegal move "${pgnNode.san}" at ${nodeId} from FEN "${parentNode.fen}".`,
-        });
-        return null;
-      }
+          gameIndex: parentNode.gameIndex,
+          ply: parentNode.ply + 1,
+          san: applied.san,
+          fen: applied.fen,
+          lastMove: { from: applied.from, to: applied.to },
+          orientation: tags.orientation ?? gameOrientation,
+          nags: [...pgnNode.nags],
+          tags,
+          documentOrder: docOrderCounter++,
+          siblingIndex: childIndex,
+          children: [],
+        };
 
-      const { tags, diagnostics: tagDiags } = parseNodeComments(pgnNode.comments, nodeId);
-      diagnostics.push(...tagDiags);
-
-      const compiled: CompiledNode = {
-        nodeId,
-        gameIndex: parentNode.gameIndex,
-        ply: parentNode.ply + 1,
-        san: applied.san,
-        fen: applied.fen,
-        lastMove: { from: applied.from, to: applied.to },
-        orientation: tags.orientation ?? gameOrientation,
-        nags: [...pgnNode.nags],
-        tags,
-        documentOrder: docOrderCounter++,
-        siblingIndex: childIndex,
-        children: [],
+        parentNode.children.push(compiled);
+        allNodes.push(compiled);
+        nodeById.set(nodeId, compiled);
+        return compiled;
       };
 
-      parentNode.children.push(compiled);
-      allNodes.push(compiled);
-      nodeById.set(nodeId, compiled);
-      return compiled;
-    };
+      // 1. Primary move M (child 0)
+      const primaryPgn = pgnSiblings[0]!;
+      const primaryCompiled = createCompiledChild(primaryPgn, 0);
 
-    // 1. Primary move M (child 0)
-    const primaryPgn = pgnSiblings[0]!;
-    const primaryCompiled = createCompiledChild(primaryPgn, 0);
-    compiledSiblings.push({ pgn: primaryPgn, compiled: primaryCompiled });
-
-    // 2. Sibling RAVs (children 1..k) appear in PGN text right after M, before M's continuation
-    for (let i = 1; i < pgnSiblings.length; i++) {
-      const ravPgn = pgnSiblings[i]!;
-      const ravCompiled = createCompiledChild(ravPgn, i);
-      if (ravCompiled) {
-        walkSiblings(ravPgn.children, ravCompiled, gameOrientation);
+      // 2. Sibling RAVs (children 1..k) appear in PGN text right after M, before M's continuation
+      for (let i = 1; i < pgnSiblings.length; i++) {
+        const ravPgn = pgnSiblings[i]!;
+        const ravCompiled = createCompiledChild(ravPgn, i);
+        if (ravCompiled) {
+          walkSiblings(ravPgn.children, ravCompiled, gameOrientation);
+        }
       }
-    }
 
-    // 3. Mainline continuation of M
-    if (primaryCompiled) {
-      walkSiblings(primaryPgn.children, primaryCompiled, gameOrientation);
+      // 3. Mainline continuation of M (iterative to avoid stack overflow on long games)
+      if (!primaryCompiled) {
+        return;
+      }
+      pgnSiblings = primaryPgn.children;
+      parentNode = primaryCompiled;
     }
   };
 

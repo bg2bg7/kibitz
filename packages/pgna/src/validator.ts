@@ -36,7 +36,12 @@ export function isSafeArchivePath(entryPath: string): boolean {
 
   const segments = entryPath.split("/");
   for (const segment of segments) {
-    if (segment.length === 0 || segment === "." || segment === "..") {
+    if (
+      segment.length === 0 ||
+      segment === "." ||
+      segment === ".." ||
+      FORBIDDEN_OBJECT_KEYS.has(segment)
+    ) {
       return false;
     }
   }
@@ -523,7 +528,7 @@ export function validatePgnaPackage(entries: readonly ArchiveEntry[]): Validatio
     }
   }
 
-  const subtitlesByPath: Record<string, string> = {};
+  const subtitlesByPath: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const subPath of subtitlePaths) {
     const subEntry = byPath.get(subPath);
     if (!subEntry) {
