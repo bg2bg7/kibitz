@@ -12,6 +12,7 @@
     "preview": "vite preview --port 5175 --strictPort",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "lint": "eslint .",
+    "db:seed": "tsx scripts/seed-arbiter.ts",
     "test": "vitest run"
   },
   "dependencies": {
