@@ -3,6 +3,7 @@ import type { Club } from "../../shared/arbiter.js";
 import {
   RATING_SOURCE_LABELS,
   type HallTournamentSummary,
+  type RatedPlayer,
   type RatingGameRecord,
 } from "../../shared/ratings.js";
 import { fetchHallTournaments, fetchRatingGames, rateHallTournament } from "../api.js";
@@ -122,6 +123,14 @@ export function RatingPanel({ club }: RatingPanelProps) {
     selected.unmappedHandles.length > 0 ||
     selected.importedGameCount >= selected.mappedGameCount;
 
+  async function refreshAfterBatch(rated: readonly RatedPlayer[]) {
+    applyPlayerRatings(clubId, rated);
+    const refreshed = await fetchData();
+    setLoaded({ key: loadKey, ...refreshed });
+    setFailure(null);
+    setSelectedTournamentId((previous) => pickTournamentId(refreshed.tournaments, previous));
+  }
+
   async function handleImport() {
     if (importDisabled || selected === null) return;
     const tournamentId = selected.id;
@@ -131,11 +140,7 @@ export function RatingPanel({ club }: RatingPanelProps) {
     setNotice(null);
     try {
       const result = await rateHallTournament(clubId, tournamentId);
-      applyPlayerRatings(clubId, result.players);
-      const refreshed = await fetchData();
-      setLoaded({ key: loadKey, ...refreshed });
-      setFailure(null);
-      setSelectedTournamentId((previous) => pickTournamentId(refreshed.tournaments, previous));
+      await refreshAfterBatch(result.players);
       const label = result.tournamentTitle ?? title;
       setNotice(`Rated ${result.games.length} game(s) from ${label}.`);
     } catch (cause) {
@@ -285,7 +290,7 @@ export function RatingPanel({ club }: RatingPanelProps) {
         </>
       )}
 
-      <FreePlayBatchPanel canRate={canRate} />
+      <FreePlayBatchPanel club={club} canRate={canRate} onRated={refreshAfterBatch} />
     </section>
   );
 }
