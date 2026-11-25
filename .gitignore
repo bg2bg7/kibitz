@@ -28,6 +28,3 @@ Thumbs.db
 # Coverage & test artifacts
 coverage/
 .vitest/
-
-# Preventing AGENTS.md from being exported to Antigravity
-AGENTS.md
