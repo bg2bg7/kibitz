@@ -60,9 +60,10 @@ pnpm --filter @suite/kibitz dev
 Run the full verification suite from the repository root:
 
 ```bash
-pnpm verify:boundaries   # Audits package.json graphs + proves ESLint rejects offline-PWA/layer violations
+pnpm verify:boundaries   # Audits package.json graphs, deterministic ports, and ESLint boundary probes
 pnpm typecheck           # Strict TypeScript checks across all packages & apps
 pnpm lint                # ESLint v9 flat config + boundary rules
+pnpm format:check        # Prettier formatting check
 pnpm test                # Vitest unit & integration tests
 pnpm build               # Full Turborepo build (packages -> servers -> Vite web/PWA bundles)
 ```
@@ -105,6 +106,7 @@ Keeping the exported entrypoints aligned with `packages/pgna/package.json`:
 - `apps/scribe` — Client-first PGNA v1.0 authoring studio (`:5174`)
 - `apps/arbiter` — Server-backed club roster & tournament manager with coach/assistant access (`:4005` / `:5175`)
 - `apps/seconds` — Assigned PGNA workbook viewer, two-up notation scoresheet PDFs, offline-capable PWA (`:4004` / `:5176`)
-- `packages/*` — `@suite/tsconfig`, `@suite/chess-core`, `@suite/pgna`, `@suite/board-ui`, `@suite/print-kit`, `@suite/auth-core`, `@suite/db`, `@suite/ui`
+- `apps/praxis` — Hybrid tunable coordinate trainer with coach-assigned drills and score tracking (`:4006` / `:5177`)
+- `packages/*` — `@suite/tsconfig`, `@suite/chess-core`, `@suite/pgna`, `@suite/board-ui`, `@suite/print-kit`, `@suite/auth-core`, `@suite/server-kit`, `@suite/db`, `@suite/ui`
 
 See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full dependency graph, self-hosting boundaries, and hybrid app conventions.

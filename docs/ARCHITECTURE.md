@@ -12,9 +12,7 @@ This document defines the workspace dependency graph, self-hosting and student-s
    - Resellers and multi-school organizations therefore run a single instance that serves all of their tenants.
 2. **Offline-Capable PWAs (`apps/arbiter`, `apps/seconds`):**
    - Offline-first PWAs (`vite-plugin-pwa`, `registerType: "autoUpdate"`) that follow the same architectural rules as every other workspace app — no special dependency ban applies.
-   - `apps/arbiter` is a hybrid web+API app: `apps/arbiter/src/server/**` may import `@suite/auth-core` and `@suite/db`; `apps/arbiter/src/web/**` and `apps/arbiter/src/shared/**` may import `@suite/auth-core` but **MUST NEVER** import `@suite/db`.
    - The Arbiter PWA remains installable; only reads may be served from its local snapshot cache while offline. Every write requires the Postgres-backed API.
-   - `apps/seconds` is a hybrid web+API app: `apps/seconds/src/server/**` may import `@suite/auth-core` and `@suite/db`; `apps/seconds/src/web/**` may import `@suite/auth-core` but **MUST NEVER** import `@suite/db`.
    - Neither app bundles analytics/telemetry — self-hosted software phones nothing home. Read-only `GET` pulls (for example, `@suite/ui`'s `pullReadOnlyFromService`) remain the supported path for client-side sync.
 3. **Invite-Only Identity (`apps/id`):**
    - Public open registration does not exist. All accounts are created via single-use or quota-limited invite codes.
@@ -29,6 +27,11 @@ This document defines the workspace dependency graph, self-hosting and student-s
    - Student accounts remain locked down in every configuration (self-hosted or hosted-for-others) to stay outside COPPA scope.
 6. **No General Play on `apps/hall`:**
    - Exclusively for scheduled club tournaments paired via `arbiter` or club organizers. No open lobby, no random matchmaking, no chat.
+7. **Hybrid Web/API Boundary (`id`, `lecture`, `hall`, `arbiter`, `seconds`, `praxis`):**
+   - `src/server/**` may import `@suite/auth-core`, `@suite/db`, and `@suite/server-kit`.
+   - `src/web/**` must **NEVER** import `@suite/db` or `@suite/server-kit`; `apps/arbiter/src/shared/**` is also isomorphic and must never import either.
+   - `apps/praxis` requires `DATABASE_URL` in production. Without it, local development falls back to an empty in-memory assignment store; with it, the server applies suite migrations on boot.
+   - Praxis drills are coach-assigned: only non-student roles (`coach`, `moderator`, `admin`) may create assignments, the target student must be linked, and students may read only their own assignments and attempts. The server treats the assignment config as authoritative for assigned attempts.
 
 ---
 
@@ -51,6 +54,7 @@ flowchart TD
         hall["apps/hall (server + web)"]
         arbiter["apps/arbiter (server + web)"]
         seconds["apps/seconds (server + web)"]
+        praxis["apps/praxis (server + web)"]
     end
 
     subgraph PurePackages["Pure Isomorphic Packages (Zero DOM / Auth / DB)"]
@@ -64,22 +68,25 @@ flowchart TD
         ui["@suite/ui"]
     end
 
-    subgraph ServerAuthPackages["Auth & Data Packages"]
+    subgraph ServerAuthPackages["Auth, Data & HTTP Packages"]
         authCore["@suite/auth-core"]
         db["@suite/db"]
+        serverKit["@suite/server-kit"]
     end
 
     kibitz --> ui
-    arbiter --> chessCore & boardUi & printKit & ui & authCore & db
-    seconds --> chessCore & boardUi & printKit & ui & authCore & db
+    arbiter --> chessCore & boardUi & printKit & ui & authCore & db & serverKit
+    seconds --> chessCore & boardUi & printKit & ui & authCore & db & serverKit
     scribe --> chessCore & pgna & boardUi & ui
     scribePub --> authCore
-    lecture --> chessCore & pgna & boardUi & ui & authCore & db
-    hall --> chessCore & boardUi & ui & authCore & db
-    id --> ui & authCore & db
+    lecture --> chessCore & pgna & boardUi & ui & authCore & db & serverKit
+    hall --> chessCore & boardUi & ui & authCore & db & serverKit
+    praxis --> chessCore & ui & authCore & db & serverKit
+    id --> ui & authCore & db & serverKit
     pgna --> chessCore
     boardUi --> chessCore
     printKit --> chessCore
+    serverKit --> authCore
 ```
 
 ---
@@ -90,39 +97,51 @@ Boundaries are enforced in `eslint.config.mjs` and verified automatically in CI 
 
 | Workspace / Path                                  | Forbidden Imports / Globals                                                                                                                                                                                  |
 | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/kibitz/**`                                  | `@suite/auth-core`, `@suite/db`, analytics/telemetry packages, sibling apps                                                                                                                                  |
-| `apps/arbiter/src/server/**`                      | Sibling apps (`@suite/auth-core` and `@suite/db` are explicitly permitted)                                                                                                                                   |
-| `apps/arbiter/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                                       |
-| `apps/arbiter/src/shared/**`                      | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                                       |
-| `apps/seconds/**`                                 | Sibling apps                                                                                                                                                                                                 |
-| `apps/seconds/src/web/**`                         | `@suite/db`, sibling apps (`@suite/auth-core` and `@suite/db` remain available to `apps/seconds/src/server/**`)                                                                                              |
-| `apps/scribe/src/**` (excluding `src/publish/**`) | `@suite/auth-core`, `@suite/db`, sibling apps                                                                                                                                                                |
-| `apps/scribe/src/publish/**`                      | `@suite/db`, sibling apps (`@suite/auth-core` is explicitly permitted here)                                                                                                                                  |
-| `apps/*/src/web/**`                               | `@suite/db`, sibling apps                                                                                                                                                                                    |
-| `apps/*/src/server/**`                            | Sibling apps                                                                                                                                                                                                 |
+| `apps/kibitz/**`                                  | `@suite/auth-core`, `@suite/db`, `@suite/server-kit`, analytics/telemetry packages, sibling apps                                                                                                             |
+| `apps/arbiter/src/server/**`                      | Sibling apps (`@suite/auth-core`, `@suite/db`, and `@suite/server-kit` are explicitly permitted)                                                                                                             |
+| `apps/arbiter/src/web/**`, `src/shared/**`        | `@suite/db`, `@suite/server-kit`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                  |
+| `apps/seconds/src/server/**`                      | Sibling apps (`@suite/auth-core`, `@suite/db`, and `@suite/server-kit` are explicitly permitted)                                                                                                             |
+| `apps/seconds/src/web/**`                         | `@suite/db`, `@suite/server-kit`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                  |
+| `apps/scribe/src/**` (excluding `src/publish/**`) | `@suite/auth-core`, `@suite/db`, `@suite/server-kit`, sibling apps                                                                                                                                           |
+| `apps/scribe/src/publish/**`                      | `@suite/db`, `@suite/server-kit`, sibling apps (`@suite/auth-core` is explicitly permitted here)                                                                                                             |
+| `apps/{id,lecture,hall,praxis}/src/server/**`     | Sibling apps (`@suite/auth-core`, `@suite/db`, and `@suite/server-kit` are explicitly permitted)                                                                                                             |
+| `apps/{id,lecture,hall,praxis}/src/web/**`        | `@suite/db`, `@suite/server-kit`, sibling apps (`@suite/auth-core` is explicitly permitted)                                                                                                                  |
+| `packages/ui/**`, `packages/board-ui/**`          | `@suite/server-kit`                                                                                                                                                                                          |
 | `packages/chess-core/**`, `packages/pgna/**`      | `react`, `react-dom`, `@suite/db`, `@suite/auth-core`, `@suite/ui`, `@suite/board-ui`, and browser DOM globals (`window`, `document`, `navigator`, `localStorage`, `sessionStorage`, `HTMLElement`, `Audio`) |
 
 ---
 
-## 4. Hybrid App Convention (`id`, `lecture`, `hall`, `arbiter`, `seconds`)
+## 4. Hybrid App Convention (`id`, `lecture`, `hall`, `arbiter`, `seconds`, `praxis`)
 
 Each hybrid app lives in a single workspace package under `apps/<name>/`:
 
 - `src/server/` — Node.js 22 + Hono (+ `ws` in `hall`), checked by `tsconfig.server.json` (`@suite/tsconfig/node-service.json`), compiled to `dist-server/`.
 - `src/web/` — Vite + React 19 + Tailwind CSS v4, checked by `tsconfig.web.json` (`@suite/tsconfig/react-app.json`), compiled to `dist-web/`.
-- `src/shared/` — isomorphic DTOs and pure helpers usable by both layers (no React, no DOM, no `@suite/db`), checked by `tsconfig.server.json`.
+- `src/shared/` — isomorphic DTOs and pure helpers usable by both layers (no React, no DOM, no `@suite/db`, no `@suite/server-kit`), checked by `tsconfig.server.json`.
 - `index.html` at the app root points to `/src/web/main.tsx`.
 
 ---
 
-## 5. Subdomain & Local Port Map
+## 5. Shared Server Kit Convention
 
-| Workspace      | Production Subdomain | Vite Dev Port | Backend API / WS Port | Auth Required?                       |
-| :------------- | :------------------- | :-----------: | :-------------------: | :----------------------------------- |
-| `apps/kibitz`  | `<domain>`           |    `5170`     |           —           | Optional (top-menu sign-in)          |
-| `apps/id`      | `id.<domain>`        |    `5171`     |        `4001`         | Core Auth Service                    |
-| `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)            |
-| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token                     |
-| `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)              |
-| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |        `4005`         | Yes (admin / head coach / assistant) |
-| `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments)   |
+All hybrid API servers build on `@suite/server-kit` rather than reimplementing HTTP plumbing:
+
+- `suiteHttp` for CORS/security headers; `resolveSessionUser` for session and authorization lookups.
+- `requestBodyLimit` on JSON `POST` routes and `createWindowRateLimiter` / `rateLimitMiddleware` / `tooManyRequests` for throttling.
+- `clientIp` with the `TRUST_PROXY` setting for rate-limit keys.
+- `@suite/db` and `@suite/server-kit` remain server-only. `apps/praxis` requires `DATABASE_URL` in production; with it the server runs suite migrations on boot, and without it local dev uses an empty in-memory repository.
+
+---
+
+## 6. Subdomain & Local Port Map
+
+| Workspace      | Production Subdomain | Vite Dev Port | Backend API / WS Port | Auth Required?                        |
+| :------------- | :------------------- | :-----------: | :-------------------: | :------------------------------------ |
+| `apps/kibitz`  | `<domain>`           |    `5170`     |           —           | Optional (top-menu sign-in)           |
+| `apps/id`      | `id.<domain>`        |    `5171`     |        `4001`         | Core Auth Service                     |
+| `apps/lecture` | `lecture.<domain>`   |    `5172`     |        `4002`         | Optional (primers public)             |
+| `apps/hall`    | `hall.<domain>`      |    `5173`     |        `4003`         | Yes / Seat Token                      |
+| `apps/scribe`  | `scribe.<domain>`    |    `5174`     |           —           | Optional (publish only)               |
+| `apps/arbiter` | `arbiter.<domain>`   |    `5175`     |        `4005`         | Yes (admin / head coach / assistant)  |
+| `apps/seconds` | `seconds.<domain>`   |    `5176`     |        `4004`         | Optional (sign-in for assignments)    |
+| `apps/praxis`  | `praxis.<domain>`    |    `5177`     |        `4006`         | Yes (coach assigns; students sign in) |
